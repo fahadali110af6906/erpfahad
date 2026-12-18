@@ -1,22 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-
-export interface AppInfo {
-  name: string
-  version: string
-  platform: string
-  electronVersion: string
-  chromeVersion: string
-  nodeVersion: string
-}
-
-export interface AfErpApi {
-  minimizeWindow: () => Promise<void>
-  toggleMaximizeWindow: () => Promise<boolean>
-  closeWindow: () => Promise<void>
-  isMaximized: () => Promise<boolean>
-  onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
-  getAppInfo: () => Promise<AppInfo>
-}
+import type { AfErpApi } from './index.d'
 
 const api: AfErpApi = {
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
@@ -32,7 +15,17 @@ const api: AfErpApi = {
       ipcRenderer.removeListener('window:maximize-changed', listener)
     }
   },
-  getAppInfo: () => ipcRenderer.invoke('app:get-info')
+  getAppInfo: () => ipcRenderer.invoke('app:get-info'),
+  catalog: {
+    getStats: () => ipcRenderer.invoke('catalog:stats'),
+    listDesigns: (filter) => ipcRenderer.invoke('catalog:list', filter),
+    getDesign: (id) => ipcRenderer.invoke('catalog:get', id),
+    listColors: () => ipcRenderer.invoke('catalog:colors'),
+    createDesign: (input) => ipcRenderer.invoke('catalog:create', input),
+    updateDesign: (id, input) => ipcRenderer.invoke('catalog:update', id, input),
+    setDesignStatus: (id, status) => ipcRenderer.invoke('catalog:set-status', id, status),
+    pickImage: () => ipcRenderer.invoke('catalog:pick-image')
+  }
 }
 
 contextBridge.exposeInMainWorld('afErp', api)
