@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { useAppStore } from '../stores/appStore'
+import { useCatalogStore } from '../stores/catalogStore'
 
 const store = useAppStore()
+const catalogStore = useCatalogStore()
 const todayLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: '2-digit',
@@ -12,14 +14,21 @@ const todayLabel = new Intl.DateTimeFormat('en-US', {
 <template>
   <footer class="statusbar" aria-label="Application status bar">
     <div>
-      Database: Not Connected (Phase 03 Shell) &nbsp;|&nbsp;
-      Mode: Synthetic Demo Data &nbsp;|&nbsp;
+      <template v-if="catalogStore.dbConnected">
+        Catalog DB: Local SQLite Connected ({{ catalogStore.stats?.activeCount ?? 0 }} Active /
+        {{ catalogStore.stats?.archivedCount ?? 0 }} Archived Designs)
+      </template>
+      <template v-else>
+        Catalog DB: Not Connected
+      </template>
+      &nbsp;|&nbsp;
+      Dashboard: Synthetic Demo Data &nbsp;|&nbsp;
       Direction: {{ store.direction.toUpperCase() }} &nbsp;|&nbsp;
-      Register: Not Initialized
+      Inventory Ledger: Future Phase
     </div>
     <div>
       {{ todayLabel }} &nbsp;|&nbsp;
-      AF Shoes Enterprise ERP v6.0 (Shell v0.3.0)
+      AF Shoes Enterprise ERP v6.0 (Phase 04)
     </div>
   </footer>
 </template>

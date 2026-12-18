@@ -6,11 +6,14 @@ import RibbonNav from './components/RibbonNav.vue'
 import BrandUtilityBar from './components/BrandUtilityBar.vue'
 import DashboardView from './components/DashboardView.vue'
 import PlannedModuleView from './components/PlannedModuleView.vue'
+import ProductCatalogView from './components/catalog/ProductCatalogView.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useAppStore } from './stores/appStore'
+import { useCatalogStore } from './stores/catalogStore'
 import type { AppInfo } from '../../preload/index.d'
 
 const store = useAppStore()
+const catalogStore = useCatalogStore()
 const appInfo = ref<AppInfo | null>(null)
 let cleanupMaximize: (() => void) | undefined
 
@@ -21,6 +24,7 @@ onMounted(async () => {
       store.setMaximized(max)
     })
     appInfo.value = await window.afErp.getAppInfo()
+    await catalogStore.refreshStats()
   }
 })
 
@@ -38,6 +42,7 @@ onBeforeUnmount(() => {
 
     <main class="workspace">
       <DashboardView v-if="store.activeModuleId === 'dashboard'" />
+      <ProductCatalogView v-else-if="store.activeModuleId === 'stock-inventory'" />
       <PlannedModuleView v-else />
     </main>
 

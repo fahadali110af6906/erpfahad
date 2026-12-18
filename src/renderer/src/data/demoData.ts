@@ -125,8 +125,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'Sparkles',
     gradientStart: '#F39A40',
     gradientEnd: '#EB8833',
-    mappedScreen: 'Screens 02, 03 & 04 — Catalog & Stock Ledger',
-    phaseNote: 'Planned for a future phase — separate tracking by design, color, and packing type.'
+    mappedScreen: 'Screens 02 & 03 — Products & Design Catalog',
+    phaseNote: 'Active in Phase 04 — design master data, colors, packing matrix (36–41), pricing & images (SQLite).'
   },
   {
     id: 'carton-matrix',
