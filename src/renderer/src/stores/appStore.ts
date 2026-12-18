@@ -1,0 +1,67 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import {
+  GODOWN_OPTIONS,
+  RIBBON_TILES,
+  type BookingFilterId,
+  type RibbonModuleId
+} from '../data/demoData'
+
+export const useAppStore = defineStore('app', () => {
+  const activeModuleId = ref<RibbonModuleId>('dashboard')
+  const direction = ref<'ltr' | 'rtl'>('ltr')
+  const selectedGodown = ref<string>(GODOWN_OPTIONS[0])
+  const searchQuery = ref<string>('')
+  const activeBookingFilter = ref<BookingFilterId>('all')
+  const noticeMessage = ref<string | null>(null)
+  const aboutDialogOpen = ref<boolean>(false)
+  const isMaximized = ref<boolean>(false)
+
+  const activeModule = computed(() => {
+    return RIBBON_TILES.find((t) => t.id === activeModuleId.value) ?? RIBBON_TILES[0]
+  })
+
+  function navigateTo(moduleId: RibbonModuleId): void {
+    activeModuleId.value = moduleId
+  }
+
+  function toggleDirection(): void {
+    direction.value = direction.value === 'ltr' ? 'rtl' : 'ltr'
+    document.documentElement.setAttribute('dir', direction.value)
+    document.documentElement.setAttribute('lang', direction.value === 'rtl' ? 'ur' : 'en')
+    showNotice(
+      direction.value === 'rtl'
+        ? 'Urdu RTL layout direction preview enabled (full Urdu translations planned for a future phase).'
+        : 'English LTR layout direction restored.'
+    )
+  }
+
+  function showNotice(message: string): void {
+    noticeMessage.value = message
+    window.setTimeout(() => {
+      if (noticeMessage.value === message) {
+        noticeMessage.value = null
+      }
+    }, 3600)
+  }
+
+  function setMaximized(value: boolean): void {
+    isMaximized.value = value
+  }
+
+  return {
+    activeModuleId,
+    activeModule,
+    direction,
+    selectedGodown,
+    searchQuery,
+    activeBookingFilter,
+    noticeMessage,
+    aboutDialogOpen,
+    isMaximized,
+    navigateTo,
+    toggleDirection,
+    showNotice,
+    setMaximized
+  }
+})

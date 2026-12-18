@@ -1,0 +1,23 @@
+appId: com.afshoes.erp
+productName: AF Shoes ERP v6.0
+copyright: Copyright © 2026 AF Shoes Wholesale
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AF Shoes ERP v6.0
+  deleteAppDataOnUninstall: false

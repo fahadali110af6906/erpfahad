@@ -1,0 +1,31 @@
+{
+  "name": "af-shoes-erp",
+  "version": "0.3.0",
+  "description": "AF Shoes ERP v6.0 — Wholesale Ladies Footwear Management System (Windows Desktop Application Shell)",
+  "main": "./out/main/index.js",
+  "author": "AF Shoes Wholesale",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.node.json",
+    "build:win": "npm run build && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "lucide-vue-next": "^1.0.0",
+    "pinia": "^3.0.4",
+    "vue": "^3.5.48",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "~5.8.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.0.0"
+  }
+}
