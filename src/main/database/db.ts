@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { mkdirSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'fs'
 import { join } from 'path'
 
 let dbInstance: Database.Database | null = null
@@ -364,6 +364,91 @@ const MIGRATIONS: Migration[] = [
         UNIQUE (batch_line_id, size)
       );
     `
+  },
+  {
+    version: 4,
+    name: 'create_damaged_stock_exceptions_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS stock_transactions_v4 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening_stock',
+            'adjustment_increase',
+            'adjustment_decrease',
+            'transfer_shop_to_warehouse',
+            'transfer_warehouse_to_shop',
+            'factory_purchase_inward',
+            'damaged_stock_loss',
+            'damaged_stock_reversal'
+          )
+        ),
+        transaction_date TEXT NOT NULL,
+        source_location_id INTEGER NULL,
+        destination_location_id INTEGER NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO stock_transactions_v4 (
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      )
+      SELECT
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      FROM stock_transactions;
+
+      DROP TABLE stock_transactions;
+      ALTER TABLE stock_transactions_v4 RENAME TO stock_transactions;
+
+      CREATE INDEX IF NOT EXISTS idx_stock_transactions_date_type
+        ON stock_transactions(transaction_date, movement_type);
+
+      CREATE TABLE IF NOT EXISTS damaged_stock_exceptions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        exception_date TEXT NOT NULL,
+        stage TEXT NOT NULL CHECK (stage IN ('in_stock', 'at_factory')),
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        quantity_pairs INTEGER NOT NULL CHECK (quantity_pairs > 0),
+        location_id INTEGER NULL,
+        factory_id INTEGER NULL,
+        purchase_id INTEGER NULL,
+        inward_batch_id INTEGER NULL,
+        recoverable_amount_ref REAL NULL CHECK (recoverable_amount_ref IS NULL OR recoverable_amount_ref >= 0),
+        stock_transaction_id INTEGER NULL UNIQUE,
+        reason TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        reversal_reason TEXT NULL,
+        reversed_by TEXT NULL,
+        reversed_at TEXT NULL,
+        authorized_by TEXT NOT NULL,
+        authorized_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (inward_batch_id) REFERENCES inward_batches(id) ON DELETE RESTRICT,
+        FOREIGN KEY (stock_transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_damaged_exceptions_stage_status
+        ON damaged_stock_exceptions(stage, status);
+    `
   }
 ]
 
@@ -377,7 +462,39 @@ function seedDefaultLocations(db: Database.Database): void {
   insert.run('WAREHOUSE', 'Main Warehouse', 'warehouse', now)
 }
 
-function runMigrations(db: Database.Database): void {
+export function createDatabaseBackup(
+  db: Database.Database,
+  dbPath: string,
+  tag: string
+): string | null {
+  if (!existsSync(dbPath) || statSync(dbPath).size === 0) return null
+  db.pragma('wal_checkpoint(FULL)')
+  const safeTag = tag.replace(/[^a-zA-Z0-9_-]/g, '')
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const backupPath = `${dbPath}.pre-${safeTag}-${stamp}.bak`
+  copyFileSync(dbPath, backupPath)
+  return backupPath
+}
+
+export function verifyBackupDatabase(backupPath: string): {
+  ok: boolean
+  tableCount: number
+  integrity: string
+} {
+  const testDb = new Database(backupPath, { readonly: true })
+  try {
+    const integrityRow = testDb.pragma('integrity_check') as Array<{ integrity_check: string }>
+    const tables = testDb
+      .prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type = 'table'")
+      .get() as { c: number }
+    const integrity = integrityRow[0]?.integrity_check ?? 'unknown'
+    return { ok: integrity === 'ok', tableCount: tables.c, integrity }
+  } finally {
+    testDb.close()
+  }
+}
+
+function runMigrations(db: Database.Database, dbPath: string): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -391,13 +508,19 @@ function runMigrations(db: Database.Database): void {
     (appliedStmt.all() as Array<{ version: number }>).map((row) => row.version)
   )
 
+  const pending = MIGRATIONS.filter((m) => !applied.has(m.version))
+  if (pending.length > 0 && applied.size > 0) {
+    // Automatic pre-migration backup on existing populated databases
+    createDatabaseBackup(db, dbPath, `v${pending[0].version}`)
+  }
+
   const insertMigration = db.prepare(
     'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
   )
 
-  for (const migration of MIGRATIONS) {
-    if (applied.has(migration.version)) continue
-    if (migration.version === 3) {
+  for (const migration of pending) {
+    const rebuildsStockTx = migration.version === 3 || migration.version === 4
+    if (rebuildsStockTx) {
       db.pragma('foreign_keys = OFF')
     }
     try {
@@ -407,11 +530,13 @@ function runMigrations(db: Database.Database): void {
       })
       applyTx()
     } finally {
-      if (migration.version === 3) {
+      if (rebuildsStockTx) {
         db.pragma('foreign_keys = ON')
         const fkIssues = db.pragma('foreign_key_check') as unknown[]
         if (fkIssues.length > 0) {
-          throw new Error(`Foreign key integrity check failed after migration v3: ${JSON.stringify(fkIssues)}`)
+          throw new Error(
+            `Foreign key integrity check failed after migration v${migration.version}: ${JSON.stringify(fkIssues)}`
+          )
         }
       }
     }
@@ -439,7 +564,7 @@ export function initDatabase(dataDir: string): Database.Database {
   db.pragma('foreign_keys = ON')
   db.pragma('busy_timeout = 5000')
 
-  runMigrations(db)
+  runMigrations(db, dbPath)
 
   dbInstance = db
   activeDbPath = dbPath

@@ -203,21 +203,14 @@ export function postStockAdjustment(
     throw new Error(`Reference number "${input.referenceNo}" already exists.`)
   }
 
-  verifyDesignColorAndPacking(
-    db,
-    input.designId,
-    input.colorId,
-    input.mode === 'packets' ? input.packingType : undefined
-  )
+  verifyDesignColorAndPacking(db, input.designId, input.colorId, input.packingType)
   const loc = db
     .prepare('SELECT id FROM stock_locations WHERE id = ? AND is_active = 1')
     .get(input.locationId) as { id: number } | undefined
   if (!loc) throw new Error('Selected storage location does not exist.')
 
-  const sizes =
-    input.mode === 'packets' && input.packingType && input.packetCount
-      ? expandPacketsToSizes(input.packingType, input.packetCount)
-      : input.sizes
+  // STRICT PACKING MODEL: Complete 6-pair packets or 12-pair items ONLY.
+  const sizes = expandPacketsToSizes(input.packingType, input.packetCount)
 
   const sign = input.direction === 'increase' ? 1 : -1
   const movementType: MovementType =
@@ -266,8 +259,8 @@ export function postStockAdjustment(
         input.locationId,
         size,
         delta,
-        input.mode === 'packets' ? (input.packingType ?? null) : null,
-        input.mode === 'packets' ? (input.packetCount ?? null) : null,
+        input.packingType,
+        input.packetCount,
         now
       )
     }
@@ -292,12 +285,7 @@ export function postStockTransfer(
     throw new Error(`Transfer reference "${input.referenceNo}" already exists.`)
   }
 
-  verifyDesignColorAndPacking(
-    db,
-    input.designId,
-    input.colorId,
-    input.mode === 'packets' ? input.packingType : undefined
-  )
+  verifyDesignColorAndPacking(db, input.designId, input.colorId, input.packingType)
 
   const srcLoc = db
     .prepare('SELECT id, location_type FROM stock_locations WHERE id = ? AND is_active = 1')
@@ -308,10 +296,8 @@ export function postStockTransfer(
 
   if (!srcLoc || !dstLoc) throw new Error('Invalid source or destination location.')
 
-  const sizes =
-    input.mode === 'packets' && input.packingType && input.packetCount
-      ? expandPacketsToSizes(input.packingType, input.packetCount)
-      : input.sizes
+  // STRICT PACKING MODEL: Complete 6-pair packets or 12-pair items ONLY.
+  const sizes = expandPacketsToSizes(input.packingType, input.packetCount)
 
   const totalPairsMoved = sumSizeQuantities(sizes)
   const movementType: MovementType =
@@ -358,8 +344,8 @@ export function postStockTransfer(
         input.sourceLocationId,
         size,
         -qty,
-        input.mode === 'packets' ? (input.packingType ?? null) : null,
-        input.mode === 'packets' ? (input.packetCount ?? null) : null,
+        input.packingType,
+        input.packetCount,
         now
       )
 
@@ -379,8 +365,8 @@ export function postStockTransfer(
         input.destinationLocationId,
         size,
         qty,
-        input.mode === 'packets' ? (input.packingType ?? null) : null,
-        input.mode === 'packets' ? (input.packetCount ?? null) : null,
+        input.packingType,
+        input.packetCount,
         now
       )
     }

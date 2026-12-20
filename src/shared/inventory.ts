@@ -7,15 +7,17 @@ export const MovementTypeSchema = z.enum([
   'adjustment_decrease',
   'transfer_shop_to_warehouse',
   'transfer_warehouse_to_shop',
-  'factory_purchase_inward'
+  'factory_purchase_inward',
+  'damaged_stock_loss',
+  'damaged_stock_reversal'
 ])
 export type MovementType = z.infer<typeof MovementTypeSchema>
 
+// Normal stock adjustment supports ONLY complete 6-pair packets or 12-pair items.
+// Individual damaged/wasted pairs use the separate owner-authorized Damaged / Wasted Stock Exception workflow.
 export const AdjustmentKindSchema = z.enum([
   'increase',
   'decrease',
-  'damaged',
-  'wastage',
   'physical_count_correction'
 ])
 export type AdjustmentKind = z.infer<typeof AdjustmentKindSchema>
@@ -58,10 +60,6 @@ export interface PackingEquivalents {
   hasIncomplete: boolean
 }
 
-/**
- * Computes alternative packing possibilities from the SAME underlying physical pair stock.
- * Never add complete6PairEquiv and complete12PairEquiv together — they are alternative views.
- */
 export function computePackingEquivalents(sizes: SizeQuantities): PackingEquivalents {
   const totalPairs = sumSizeQuantities(sizes)
   const minPerSize = Math.min(sizes[36], sizes[37], sizes[38], sizes[39], sizes[40], sizes[41])
@@ -93,11 +91,17 @@ export const OpeningStockInputSchema = z.object({
   colorId: z.number().int().positive('Select a color'),
   locationId: z.number().int().positive('Select a storage location'),
   packingType: PackingTypeSchema,
-  packetCount: z.number().int('Packet count must be an integer').positive('Packet count must be at least 1').max(100_000),
+  packetCount: z
+    .number()
+    .int('Packet count must be an integer')
+    .positive('Packet count must be at least 1')
+    .max(100_000),
   notes: z.string().trim().max(400).optional().default('')
 })
 export type OpeningStockInput = z.infer<typeof OpeningStockInputSchema>
 
+// STRICT PACKING MODEL: Complete 6-pair packets or 12-pair items ONLY.
+// Rejects any arbitrary size-wise keys via .strict().
 export const StockAdjustmentInputSchema = z
   .object({
     referenceNo: z
@@ -111,38 +115,24 @@ export const StockAdjustmentInputSchema = z
     locationId: z.number().int().positive('Select a storage location'),
     adjustmentKind: AdjustmentKindSchema,
     direction: z.enum(['increase', 'decrease']),
-    mode: z.enum(['sizes', 'packets']).default('sizes'),
-    packingType: PackingTypeSchema.optional(),
-    packetCount: z.number().int().min(1).max(100_000).optional(),
-    sizes: SizeQuantitiesSchema,
-    reason: z.string().trim().min(3, 'A clear adjustment reason is required (min 3 characters)').max(300),
+    packingType: PackingTypeSchema,
+    packetCount: z
+      .number()
+      .int('Packet count must be a whole integer')
+      .positive('Packet count must be at least 1')
+      .max(100_000),
+    reason: z
+      .string()
+      .trim()
+      .min(3, 'A clear adjustment reason is required (min 3 characters)')
+      .max(300),
     notes: z.string().trim().max(400).optional().default('')
   })
-  .superRefine((data, ctx) => {
-    const resolvedSizes =
-      data.mode === 'packets' && data.packingType && data.packetCount
-        ? expandPacketsToSizes(data.packingType, data.packetCount)
-        : data.sizes
-    if (sumSizeQuantities(resolvedSizes) <= 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['sizes'],
-        message: 'Enter at least 1 pair to adjust.'
-      })
-    }
-    if (
-      (data.adjustmentKind === 'damaged' || data.adjustmentKind === 'wastage') &&
-      data.direction !== 'decrease'
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['direction'],
-        message: 'Damaged and wastage adjustments must decrease stock.'
-      })
-    }
-  })
+  .strict()
 export type StockAdjustmentInput = z.infer<typeof StockAdjustmentInputSchema>
 
+// STRICT PACKING MODEL: Complete 6-pair packets or 12-pair items ONLY.
+// Rejects any arbitrary size-wise keys via .strict().
 export const StockTransferInputSchema = z
   .object({
     referenceNo: z
@@ -155,12 +145,15 @@ export const StockTransferInputSchema = z
     destinationLocationId: z.number().int().positive('Select destination location'),
     designId: z.number().int().positive('Select a design'),
     colorId: z.number().int().positive('Select a color'),
-    mode: z.enum(['sizes', 'packets']).default('packets'),
-    packingType: PackingTypeSchema.optional(),
-    packetCount: z.number().int().min(1).max(100_000).optional(),
-    sizes: SizeQuantitiesSchema,
+    packingType: PackingTypeSchema,
+    packetCount: z
+      .number()
+      .int('Packet count must be a whole integer')
+      .positive('Packet count must be at least 1')
+      .max(100_000),
     notes: z.string().trim().max(400).optional().default('')
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (data.sourceLocationId === data.destinationLocationId) {
       ctx.addIssue({
@@ -169,24 +162,24 @@ export const StockTransferInputSchema = z
         message: 'Source and destination locations must be different.'
       })
     }
-    const resolvedSizes =
-      data.mode === 'packets' && data.packingType && data.packetCount
-        ? expandPacketsToSizes(data.packingType, data.packetCount)
-        : data.sizes
-    if (sumSizeQuantities(resolvedSizes) <= 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['sizes'],
-        message: 'Enter at least 1 pair to transfer.'
-      })
-    }
   })
 export type StockTransferInput = z.infer<typeof StockTransferInputSchema>
 
 export const StockFilterSchema = z.object({
   search: z.string().trim().max(120).optional().default(''),
   color: z.string().trim().max(40).optional().default(''),
-  size: z.union([z.literal(0), z.literal(36), z.literal(37), z.literal(38), z.literal(39), z.literal(40), z.literal(41)]).optional().default(0),
+  size: z
+    .union([
+      z.literal(0),
+      z.literal(36),
+      z.literal(37),
+      z.literal(38),
+      z.literal(39),
+      z.literal(40),
+      z.literal(41)
+    ])
+    .optional()
+    .default(0),
   packingType: z.enum(['all', '6-pair', '12-pair']).optional().default('all'),
   locationId: z.number().int().min(0).optional().default(0),
   movementType: z
@@ -197,7 +190,9 @@ export const StockFilterSchema = z.object({
       'adjustment_decrease',
       'transfer_shop_to_warehouse',
       'transfer_warehouse_to_shop',
-      'factory_purchase_inward'
+      'factory_purchase_inward',
+      'damaged_stock_loss',
+      'damaged_stock_reversal'
     ])
     .optional()
     .default('all'),

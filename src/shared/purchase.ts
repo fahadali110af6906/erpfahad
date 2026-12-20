@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { PackingTypeSchema, type PackingType } from './catalog'
-import { SHOE_SIZES, SizeQuantitiesSchema, type SizeQuantities } from './inventory'
+import type { SizeQuantities } from './inventory'
 
 export const FactoryStatusSchema = z.enum(['active', 'inactive'])
 export type FactoryStatus = z.infer<typeof FactoryStatusSchema>
@@ -19,16 +19,8 @@ const IsoDateSchema = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
 
 export const SaveFactoryInputSchema = z.object({
-  code: z
-    .string()
-    .trim()
-    .min(1, 'Factory code is required')
-    .max(30, 'Factory code is too long'),
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Factory name is required')
-    .max(120, 'Factory name is too long'),
+  code: z.string().trim().min(1, 'Factory code is required').max(30, 'Factory code is too long'),
+  name: z.string().trim().min(1, 'Factory name is required').max(120, 'Factory name is too long'),
   contactPerson: z.string().trim().max(100).optional().default(''),
   phone: z.string().trim().min(5, 'Phone number is required (min 5 chars)').max(30),
   address: z.string().trim().max(250).optional().default(''),
@@ -54,25 +46,49 @@ export const PurchaseLineInputSchema = z.object({
 })
 export type PurchaseLineInput = z.infer<typeof PurchaseLineInputSchema>
 
-export const SavePurchaseInputSchema = z.object({
-  purchaseNo: z
-    .string()
-    .trim()
-    .min(1, 'Purchase number is required')
-    .max(50, 'Purchase number is too long'),
-  factoryId: z.number().int().positive('Select an active factory'),
-  purchaseDate: IsoDateSchema,
-  expectedDeliveryDate: z.string().trim().optional().default(''),
-  reference: z.string().trim().max(80).optional().default(''),
-  notes: z.string().trim().max(400).optional().default(''),
-  lines: z.array(PurchaseLineInputSchema).min(1, 'Add at least one purchase line')
-})
+export const SavePurchaseInputSchema = z
+  .object({
+    purchaseNo: z
+      .string()
+      .trim()
+      .min(1, 'Purchase number is required')
+      .max(50, 'Purchase number is too long'),
+    factoryId: z.number().int().positive('Select an active factory'),
+    purchaseDate: IsoDateSchema,
+    expectedDeliveryDate: z.string().trim().optional().default(''),
+    reference: z.string().trim().max(80).optional().default(''),
+    notes: z.string().trim().max(400).optional().default(''),
+    lines: z.array(PurchaseLineInputSchema).min(1, 'Add at least one purchase line')
+  })
+  .superRefine((data, ctx) => {
+    // Reject duplicate (designId, colorId, packingType) lines in the same purchase
+    const seen = new Set<string>()
+    data.lines.forEach((line, idx) => {
+      const key = `${line.designId}:${line.colorId}:${line.packingType}`
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['lines', idx],
+          message:
+            'Duplicate purchase line for the same design, color, and packing type. Combine packet counts into one line.'
+        })
+      }
+      seen.add(key)
+    })
+  })
 export type SavePurchaseInput = z.infer<typeof SavePurchaseInputSchema>
 
-export const InwardBatchLineInputSchema = z.object({
-  purchaseLineId: z.number().int().positive(),
-  sizes: SizeQuantitiesSchema
-})
+// STRICT PACKING MODEL: Goods inward accepts COMPLETE packets/items ONLY (NO editable sizes).
+export const InwardBatchLineInputSchema = z
+  .object({
+    purchaseLineId: z.number().int().positive(),
+    packetCount: z
+      .number()
+      .int('Receiving packet count must be a whole integer')
+      .min(0, 'Packet count cannot be negative')
+      .max(100_000)
+  })
+  .strict()
 export type InwardBatchLineInput = z.infer<typeof InwardBatchLineInputSchema>
 
 export const ReceiveInwardInputSchema = z
@@ -85,18 +101,14 @@ export const ReceiveInwardInputSchema = z
     notes: z.string().trim().max(400).optional().default(''),
     lines: z.array(InwardBatchLineInputSchema).min(1, 'Include at least one receiving line')
   })
+  .strict()
   .superRefine((data, ctx) => {
-    let total = 0
-    for (const line of data.lines) {
-      for (const s of SHOE_SIZES) {
-        total += line.sizes[s]
-      }
-    }
-    if (total <= 0) {
+    const totalPackets = data.lines.reduce((sum, l) => sum + l.packetCount, 0)
+    if (totalPackets <= 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['lines'],
-        message: 'Enter at least 1 received pair to post an inward batch.'
+        message: 'Enter at least 1 complete packet/item to receive.'
       })
     }
   })
@@ -138,6 +150,8 @@ export interface PurchaseLineRecord {
   hexCode: string
   packingType: PackingType
   packetCount: number
+  receivedPackets: number
+  pendingPackets: number
   perPairRate: number
   orderedPairs: number
   receivedPairs: number

@@ -312,6 +312,9 @@ export function getPurchaseById(db: Database.Database, id: number): PurchaseReco
       receivedSizes[s.size] = s.received_pairs
       pendingSizes[s.size] = Math.max(0, s.ordered_pairs - s.received_pairs)
     }
+    const packetSize = lr.packing_type === '6-pair' ? 6 : 12
+    const receivedPackets = Math.floor(lr.received_pairs / packetSize)
+    const pendingPackets = Math.max(0, lr.packet_count - receivedPackets)
     return {
       id: lr.id,
       purchaseId: lr.purchase_id,
@@ -323,6 +326,8 @@ export function getPurchaseById(db: Database.Database, id: number): PurchaseReco
       hexCode: lr.hex_code,
       packingType: lr.packing_type,
       packetCount: lr.packet_count,
+      receivedPackets,
+      pendingPackets,
       perPairRate: lr.per_pair_rate,
       orderedPairs: lr.ordered_pairs,
       receivedPairs: lr.received_pairs,
@@ -662,10 +667,11 @@ export function receiveInwardBatch(
   const lineMap = new Map<number, PurchaseLineRecord>()
   for (const pl of purchase.lines) lineMap.set(pl.id, pl)
 
-  // Validate per-line & per-size remaining quantities strictly (NO over-receiving)
+  // STRICT PACKING MODEL: Validate complete packet counts ONLY (NO loose/size-wise receiving).
   let totalReceivedBatch = 0
   const validatedLines: Array<{
     purchaseLine: PurchaseLineRecord
+    packetCount: number
     lineTotal: number
     sizes: SizeQuantities
   }> = []
@@ -673,21 +679,27 @@ export function receiveInwardBatch(
   for (const rl of input.lines) {
     const pl = lineMap.get(rl.purchaseLineId)
     if (!pl) throw new Error('Receiving line does not belong to this purchase.')
-    const lineTotal = sumSizeQuantities(rl.sizes)
-    if (lineTotal === 0) continue
+    if (rl.packetCount === 0) continue
+
+    if (rl.packetCount > pl.pendingPackets) {
+      throw new Error(
+        `Over-receipt blocked for ${pl.articleCode} (${pl.colorName}, ${pl.packingType}): pending ${pl.pendingPackets} packet(s), attempted ${rl.packetCount}.`
+      )
+    }
+
+    const sizes = expandPacketsToSizes(pl.packingType, rl.packetCount)
+    const lineTotal = sumSizeQuantities(sizes)
 
     for (const s of SHOE_SIZES) {
-      const qty = rl.sizes[s]
-      const pending = pl.pendingSizes[s]
-      if (qty > pending) {
+      if (sizes[s] > pl.pendingSizes[s]) {
         throw new Error(
-          `Over-receipt blocked for ${pl.articleCode} (${pl.colorName}) size ${s}: pending ${pending}, attempted ${qty}.`
+          `Over-receipt blocked for ${pl.articleCode} (${pl.colorName}) size ${s}: pending ${pl.pendingSizes[s]}, attempted ${sizes[s]}.`
         )
       }
     }
 
     totalReceivedBatch += lineTotal
-    validatedLines.push({ purchaseLine: pl, lineTotal, sizes: rl.sizes })
+    validatedLines.push({ purchaseLine: pl, packetCount: rl.packetCount, lineTotal, sizes })
   }
 
   if (totalReceivedBatch <= 0 || validatedLines.length === 0) {

@@ -40,6 +40,11 @@ import {
   updateFactory,
   updatePurchaseDraft
 } from './database/purchaseRepository'
+import {
+  createDamagedException,
+  listDamagedExceptions,
+  reverseDamagedException
+} from './database/damagedRepository'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
 import { getCurrentSessionUser } from './services/authSession'
 import { importProductImage } from './services/imageStorage'
@@ -445,6 +450,31 @@ function registerIpcHandlers(): void {
   ipcMain.handle('purchase:list-batches', () => {
     try {
       return { ok: true, data: listAllInwardBatches(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Special Owner-Authorized Damaged / Wasted Stock Exception IPC handlers
+  ipcMain.handle('damaged:list', () => {
+    try {
+      return { ok: true, data: listDamagedExceptions(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('damaged:create', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createDamagedException(getDatabase(), rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('damaged:reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reverseDamagedException(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
     }

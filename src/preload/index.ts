@@ -48,6 +48,11 @@ const api: AfErpApi = {
     confirmPurchase: (id) => ipcRenderer.invoke('purchase:confirm', id),
     receiveInward: (input) => ipcRenderer.invoke('purchase:receive-inward', input),
     listBatches: () => ipcRenderer.invoke('purchase:list-batches')
+  },
+  damaged: {
+    listExceptions: () => ipcRenderer.invoke('damaged:list'),
+    createException: (input) => ipcRenderer.invoke('damaged:create', input),
+    reverseException: (input) => ipcRenderer.invoke('damaged:reverse', input)
   }
 }
 

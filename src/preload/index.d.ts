@@ -19,6 +19,11 @@ import type {
   StockTransferInput
 } from '../shared/inventory'
 import type {
+  CreateDamagedExceptionInput,
+  DamagedExceptionRecord,
+  ReverseDamagedExceptionInput
+} from '../shared/damaged'
+import type {
   FactoryRecord,
   FactoryStatus,
   InwardBatchRecord,
@@ -101,6 +106,16 @@ export interface PurchaseBridgeApi {
   listBatches: () => Promise<CatalogApiResult<InwardBatchRecord[]>>
 }
 
+export interface DamagedBridgeApi {
+  listExceptions: () => Promise<CatalogApiResult<DamagedExceptionRecord[]>>
+  createException: (
+    input: CreateDamagedExceptionInput
+  ) => Promise<CatalogApiResult<DamagedExceptionRecord>>
+  reverseException: (
+    input: ReverseDamagedExceptionInput
+  ) => Promise<CatalogApiResult<DamagedExceptionRecord>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -111,6 +126,7 @@ export interface AfErpApi {
   catalog: CatalogBridgeApi
   stock: StockBridgeApi
   purchase: PurchaseBridgeApi
+  damaged: DamagedBridgeApi
 }
 
 declare global {
