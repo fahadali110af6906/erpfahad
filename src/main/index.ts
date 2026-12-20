@@ -27,6 +27,19 @@ import {
   postStockTransfer,
   reconcileStockBalances
 } from './database/stockRepository'
+import {
+  confirmPurchase,
+  createFactory,
+  createPurchaseDraft,
+  getPurchaseById,
+  listAllInwardBatches,
+  listFactories,
+  listPurchases,
+  receiveInwardBatch,
+  setFactoryStatus,
+  updateFactory,
+  updatePurchaseDraft
+} from './database/purchaseRepository'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
 import { getCurrentSessionUser } from './services/authSession'
 import { importProductImage } from './services/imageStorage'
@@ -326,6 +339,112 @@ function registerIpcHandlers(): void {
   ipcMain.handle('stock:reconcile', () => {
     try {
       return { ok: true, data: reconcileStockBalances(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 06 — Factory Master, Purchases & Inward Batches IPC handlers
+  ipcMain.handle('factory:list', (_event, rawSearch: unknown, rawStatus: unknown) => {
+    try {
+      const search = typeof rawSearch === 'string' ? rawSearch : ''
+      const status =
+        rawStatus === 'active' || rawStatus === 'inactive' ? rawStatus : 'all'
+      return { ok: true, data: listFactories(getDatabase(), search, status) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory:create', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createFactory(getDatabase(), rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory:update', (_event, rawId: unknown, rawInput: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid factory ID.' }
+      return { ok: true, data: updateFactory(getDatabase(), id, rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory:set-status', (_event, rawId: unknown, rawStatus: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid factory ID.' }
+      if (rawStatus !== 'active' && rawStatus !== 'inactive') {
+        return { ok: false, error: 'Invalid factory status.' }
+      }
+      return { ok: true, data: setFactoryStatus(getDatabase(), id, rawStatus) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:list', (_event, rawFilter: unknown) => {
+    try {
+      return { ok: true, data: listPurchases(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:get', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
+      const p = getPurchaseById(getDatabase(), id)
+      return p ? { ok: true, data: p } : { ok: false, error: 'Purchase not found.' }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:create-draft', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createPurchaseDraft(getDatabase(), rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:update-draft', (_event, rawId: unknown, rawInput: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
+      return { ok: true, data: updatePurchaseDraft(getDatabase(), id, rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:confirm', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
+      return { ok: true, data: confirmPurchase(getDatabase(), id) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:receive-inward', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: receiveInwardBatch(getDatabase(), rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('purchase:list-batches', () => {
+    try {
+      return { ok: true, data: listAllInwardBatches(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }

@@ -35,6 +35,19 @@ const api: AfErpApi = {
     postAdjustment: (input) => ipcRenderer.invoke('stock:adjustment-post', input),
     postTransfer: (input) => ipcRenderer.invoke('stock:transfer-post', input),
     reconcile: () => ipcRenderer.invoke('stock:reconcile')
+  },
+  purchase: {
+    listFactories: (search, status) => ipcRenderer.invoke('factory:list', search, status),
+    createFactory: (input) => ipcRenderer.invoke('factory:create', input),
+    updateFactory: (id, input) => ipcRenderer.invoke('factory:update', id, input),
+    setFactoryStatus: (id, status) => ipcRenderer.invoke('factory:set-status', id, status),
+    listPurchases: (filter) => ipcRenderer.invoke('purchase:list', filter),
+    getPurchase: (id) => ipcRenderer.invoke('purchase:get', id),
+    createDraft: (input) => ipcRenderer.invoke('purchase:create-draft', input),
+    updateDraft: (id, input) => ipcRenderer.invoke('purchase:update-draft', id, input),
+    confirmPurchase: (id) => ipcRenderer.invoke('purchase:confirm', id),
+    receiveInward: (input) => ipcRenderer.invoke('purchase:receive-inward', input),
+    listBatches: () => ipcRenderer.invoke('purchase:list-batches')
   }
 }
 

@@ -6,7 +6,8 @@ export const MovementTypeSchema = z.enum([
   'adjustment_increase',
   'adjustment_decrease',
   'transfer_shop_to_warehouse',
-  'transfer_warehouse_to_shop'
+  'transfer_warehouse_to_shop',
+  'factory_purchase_inward'
 ])
 export type MovementType = z.infer<typeof MovementTypeSchema>
 
@@ -188,7 +189,18 @@ export const StockFilterSchema = z.object({
   size: z.union([z.literal(0), z.literal(36), z.literal(37), z.literal(38), z.literal(39), z.literal(40), z.literal(41)]).optional().default(0),
   packingType: z.enum(['all', '6-pair', '12-pair']).optional().default('all'),
   locationId: z.number().int().min(0).optional().default(0),
-  movementType: z.enum(['all', 'opening_stock', 'adjustment_increase', 'adjustment_decrease', 'transfer_shop_to_warehouse', 'transfer_warehouse_to_shop']).optional().default('all'),
+  movementType: z
+    .enum([
+      'all',
+      'opening_stock',
+      'adjustment_increase',
+      'adjustment_decrease',
+      'transfer_shop_to_warehouse',
+      'transfer_warehouse_to_shop',
+      'factory_purchase_inward'
+    ])
+    .optional()
+    .default('all'),
   dateFrom: z.string().trim().optional().default(''),
   dateTo: z.string().trim().optional().default('')
 })

@@ -200,6 +200,170 @@ const MIGRATIONS: Migration[] = [
         FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT
       );
     `
+  },
+  {
+    version: 3,
+    name: 'create_factory_purchase_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS stock_transactions_v3 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening_stock',
+            'adjustment_increase',
+            'adjustment_decrease',
+            'transfer_shop_to_warehouse',
+            'transfer_warehouse_to_shop',
+            'factory_purchase_inward'
+          )
+        ),
+        transaction_date TEXT NOT NULL,
+        source_location_id INTEGER NULL,
+        destination_location_id INTEGER NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO stock_transactions_v3 (
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      )
+      SELECT
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      FROM stock_transactions;
+
+      DROP TABLE stock_transactions;
+      ALTER TABLE stock_transactions_v3 RENAME TO stock_transactions;
+
+      CREATE INDEX IF NOT EXISTS idx_stock_transactions_date_type
+        ON stock_transactions(transaction_date, movement_type);
+
+      CREATE TABLE IF NOT EXISTS factories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        contact_person TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL,
+        address TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_factories_status_name
+        ON factories(status, name COLLATE NOCASE);
+
+      CREATE TABLE IF NOT EXISTS purchases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        factory_id INTEGER NOT NULL,
+        purchase_date TEXT NOT NULL,
+        expected_delivery_date TEXT NOT NULL DEFAULT '',
+        reference TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (
+          status IN ('draft', 'confirmed', 'partially_received', 'fully_received')
+        ),
+        total_ordered_pairs INTEGER NOT NULL DEFAULT 0 CHECK (total_ordered_pairs >= 0),
+        total_received_pairs INTEGER NOT NULL DEFAULT 0 CHECK (total_received_pairs >= 0),
+        total_amount REAL NOT NULL DEFAULT 0 CHECK (total_amount >= 0),
+        created_by TEXT NOT NULL,
+        confirmed_by TEXT NULL,
+        confirmed_at TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_purchases_factory_date
+        ON purchases(factory_id, purchase_date);
+
+      CREATE INDEX IF NOT EXISTS idx_purchases_status
+        ON purchases(status);
+
+      CREATE TABLE IF NOT EXISTS purchase_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        packing_type TEXT NOT NULL CHECK (packing_type IN ('6-pair', '12-pair')),
+        packet_count INTEGER NOT NULL CHECK (packet_count > 0),
+        per_pair_rate REAL NOT NULL CHECK (per_pair_rate > 0),
+        ordered_pairs INTEGER NOT NULL CHECK (ordered_pairs > 0),
+        received_pairs INTEGER NOT NULL DEFAULT 0 CHECK (received_pairs >= 0),
+        line_amount REAL NOT NULL CHECK (line_amount > 0),
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE CASCADE,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_purchase_lines_purchase
+        ON purchase_lines(purchase_id);
+
+      CREATE TABLE IF NOT EXISTS purchase_line_size_quantities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_line_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        ordered_pairs INTEGER NOT NULL CHECK (ordered_pairs >= 0),
+        received_pairs INTEGER NOT NULL DEFAULT 0 CHECK (received_pairs >= 0),
+        FOREIGN KEY (purchase_line_id) REFERENCES purchase_lines(id) ON DELETE CASCADE,
+        UNIQUE (purchase_line_id, size)
+      );
+
+      CREATE TABLE IF NOT EXISTS inward_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        purchase_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        receiving_date TEXT NOT NULL,
+        location_id INTEGER NOT NULL,
+        stock_transaction_id INTEGER NOT NULL UNIQUE,
+        total_received_pairs INTEGER NOT NULL CHECK (total_received_pairs > 0),
+        notes TEXT NOT NULL DEFAULT '',
+        received_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status = 'confirmed'),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (stock_transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_inward_batches_purchase
+        ON inward_batches(purchase_id);
+
+      CREATE TABLE IF NOT EXISTS inward_batch_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_id INTEGER NOT NULL,
+        purchase_line_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        received_pairs INTEGER NOT NULL CHECK (received_pairs > 0),
+        FOREIGN KEY (batch_id) REFERENCES inward_batches(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_line_id) REFERENCES purchase_lines(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS inward_batch_size_quantities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_line_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        received_pairs INTEGER NOT NULL CHECK (received_pairs >= 0),
+        FOREIGN KEY (batch_line_id) REFERENCES inward_batch_lines(id) ON DELETE RESTRICT,
+        UNIQUE (batch_line_id, size)
+      );
+    `
   }
 ]
 
@@ -233,11 +397,24 @@ function runMigrations(db: Database.Database): void {
 
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) continue
-    const applyTx = db.transaction(() => {
-      db.exec(migration.sql)
-      insertMigration.run(migration.version, migration.name, new Date().toISOString())
-    })
-    applyTx()
+    if (migration.version === 3) {
+      db.pragma('foreign_keys = OFF')
+    }
+    try {
+      const applyTx = db.transaction(() => {
+        db.exec(migration.sql)
+        insertMigration.run(migration.version, migration.name, new Date().toISOString())
+      })
+      applyTx()
+    } finally {
+      if (migration.version === 3) {
+        db.pragma('foreign_keys = ON')
+        const fkIssues = db.pragma('foreign_key_check') as unknown[]
+        if (fkIssues.length > 0) {
+          throw new Error(`Foreign key integrity check failed after migration v3: ${JSON.stringify(fkIssues)}`)
+        }
+      }
+    }
   }
 
   seedDefaultLocations(db)

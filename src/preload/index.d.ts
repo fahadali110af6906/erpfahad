@@ -18,6 +18,16 @@ import type {
   StockOverviewResult,
   StockTransferInput
 } from '../shared/inventory'
+import type {
+  FactoryRecord,
+  FactoryStatus,
+  InwardBatchRecord,
+  PurchaseFilter,
+  PurchaseRecord,
+  ReceiveInwardInput,
+  SaveFactoryInput,
+  SavePurchaseInput
+} from '../shared/purchase'
 
 export interface AppInfo {
   name: string
@@ -71,6 +81,26 @@ export interface StockBridgeApi {
   reconcile: () => Promise<CatalogApiResult<ReconciliationResult>>
 }
 
+export interface PurchaseBridgeApi {
+  listFactories: (
+    search?: string,
+    status?: 'all' | FactoryStatus
+  ) => Promise<CatalogApiResult<FactoryRecord[]>>
+  createFactory: (input: SaveFactoryInput) => Promise<CatalogApiResult<FactoryRecord>>
+  updateFactory: (id: number, input: SaveFactoryInput) => Promise<CatalogApiResult<FactoryRecord>>
+  setFactoryStatus: (
+    id: number,
+    status: FactoryStatus
+  ) => Promise<CatalogApiResult<FactoryRecord>>
+  listPurchases: (filter?: Partial<PurchaseFilter>) => Promise<CatalogApiResult<PurchaseRecord[]>>
+  getPurchase: (id: number) => Promise<CatalogApiResult<PurchaseRecord>>
+  createDraft: (input: SavePurchaseInput) => Promise<CatalogApiResult<PurchaseRecord>>
+  updateDraft: (id: number, input: SavePurchaseInput) => Promise<CatalogApiResult<PurchaseRecord>>
+  confirmPurchase: (id: number) => Promise<CatalogApiResult<PurchaseRecord>>
+  receiveInward: (input: ReceiveInwardInput) => Promise<CatalogApiResult<InwardBatchRecord>>
+  listBatches: () => Promise<CatalogApiResult<InwardBatchRecord[]>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -80,6 +110,7 @@ export interface AfErpApi {
   getAppInfo: () => Promise<AppInfo>
   catalog: CatalogBridgeApi
   stock: StockBridgeApi
+  purchase: PurchaseBridgeApi
 }
 
 declare global {
