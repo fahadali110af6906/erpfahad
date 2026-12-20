@@ -8,6 +8,7 @@ import DashboardView from './components/DashboardView.vue'
 import PlannedModuleView from './components/PlannedModuleView.vue'
 import StockInventoryHub from './components/inventory/StockInventoryHub.vue'
 import SizeMatrixView from './components/inventory/SizeMatrixView.vue'
+import FactoryPurchaseHub from './components/purchase/FactoryPurchaseHub.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useAppStore } from './stores/appStore'
 import { useCatalogStore } from './stores/catalogStore'
@@ -45,6 +46,7 @@ onBeforeUnmount(() => {
       <DashboardView v-if="store.activeModuleId === 'dashboard'" />
       <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
       <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
+      <FactoryPurchaseHub v-else-if="store.activeModuleId === 'factory-purchase'" />
       <PlannedModuleView v-else />
     </main>
 
