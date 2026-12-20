@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 
 let dbInstance: Database.Database | null = null
@@ -494,15 +494,43 @@ export function verifyBackupDatabase(backupPath: string): {
   }
 }
 
+export interface RestoreHooks {
+  /** Optional fault-injection hook executed after copying backup to staging file. */
+  afterStageCopy?: (stagingPath: string) => void
+  /** Optional fault-injection hook executed right before replacing target database. */
+  beforeReplace?: (targetDbPath: string, stagingPath: string) => void
+  /** Optional fault-injection hook executed after replacing target, before reopening. */
+  afterReplaceBeforeReopen?: (targetDbPath: string) => void
+}
+
+function removeSidecars(dbPath: string): void {
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${dbPath}${suffix}`
+    if (existsSync(sidecar)) {
+      unlinkSync(sidecar)
+    }
+  }
+}
+
 /**
  * Safely restores af-shoes-erp.db from a verified SQLite backup inside targetDataDir.
- * Verifies backup integrity BEFORE replacing target, clears stale -wal/-shm sidecars,
- * reopens through initDatabase(), and validates PRAGMA integrity_check & foreign_key_check.
+ * 1. Validates backup before touching target.
+ * 2. Copies backup to a staging file in targetDataDir and validates integrity + foreign keys.
+ * 3. Creates a verified safety backup of existing target DB (preserved for recovery).
+ * 4. Safely swaps staging into target (Windows-compatible rename sequence) and removes stale WAL/SHM.
+ * 5. Reopens via initDatabase() and verifies integrity_check & foreign_key_check.
+ * 6. On any failure during replacement/reopen, attempts rollback to the safety copy before rethrowing.
  */
 export function restoreDatabaseFromBackup(
   backupPath: string,
-  targetDataDir: string
-): { restoredDbPath: string; integrity: string; fkIssues: unknown[] } {
+  targetDataDir: string,
+  hooks?: RestoreHooks
+): {
+  restoredDbPath: string
+  safetyBackupPath: string | null
+  integrity: string
+  fkIssues: unknown[]
+} {
   if (!existsSync(backupPath)) {
     throw new Error(`Backup file not found: ${backupPath}`)
   }
@@ -513,36 +541,135 @@ export function restoreDatabaseFromBackup(
 
   mkdirSync(targetDataDir, { recursive: true })
   const targetDbPath = join(targetDataDir, 'af-shoes-erp.db')
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const stagingPath = join(targetDataDir, `af-shoes-erp.db.restore-staging-${stamp}.tmp`)
 
-  // Close active connection if open before replacing files
-  closeDatabase()
+  // Step 1: Copy backup to staging file & validate BEFORE closing/touching target
+  try {
+    copyFileSync(backupPath, stagingPath)
+    hooks?.afterStageCopy?.(stagingPath)
 
-  // Remove stale WAL / SHM sidecar files safely
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = `${targetDbPath}${suffix}`
-    if (existsSync(sidecar)) {
-      unlinkSync(sidecar)
+    const stageDb = new Database(stagingPath, { readonly: true })
+    try {
+      const stageIntegrity = (
+        stageDb.pragma('integrity_check') as Array<{ integrity_check: string }>
+      )[0]?.integrity_check
+      if (stageIntegrity !== 'ok') {
+        throw new Error(`Staged database failed integrity_check: ${stageIntegrity}`)
+      }
+      const stageFk = stageDb.pragma('foreign_key_check') as unknown[]
+      if (stageFk.length > 0) {
+        throw new Error(`Staged database failed foreign_key_check: ${JSON.stringify(stageFk)}`)
+      }
+    } finally {
+      stageDb.close()
+    }
+  } catch (err) {
+    if (existsSync(stagingPath)) {
+      try {
+        unlinkSync(stagingPath)
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    throw err
+  }
+
+  // Step 2: Close active connection & create verified safety backup of existing target DB
+  let safetyBackupPath: string | null = null
+  if (dbInstance && activeDbPath === targetDbPath) {
+    try {
+      safetyBackupPath = createDatabaseBackup(dbInstance, targetDbPath, 'pre-restore')
+    } catch {
+      // Fallback to raw copy if target is already corrupted and cannot be checkpointed
+      safetyBackupPath = `${targetDbPath}.pre-restore-${stamp}.bak`
+      copyFileSync(targetDbPath, safetyBackupPath)
+    }
+    closeDatabase()
+  } else {
+    closeDatabase()
+    if (existsSync(targetDbPath) && statSync(targetDbPath).size > 0) {
+      safetyBackupPath = `${targetDbPath}.pre-restore-${stamp}.bak`
+      copyFileSync(targetDbPath, safetyBackupPath)
     }
   }
 
-  copyFileSync(backupPath, targetDbPath)
+  // Step 3: Windows-safe replacement via rename-aside + rename staging into place
+  const displacedPath = `${targetDbPath}.old-${stamp}.bak`
+  let targetMovedAside = false
+  let stagingMovedIn = false
 
-  const restored = initDatabase(targetDataDir)
-  const integrityRow = restored.pragma('integrity_check') as Array<{ integrity_check: string }>
-  const integrity = integrityRow[0]?.integrity_check ?? 'unknown'
-  const fkIssues = restored.pragma('foreign_key_check') as unknown[]
+  try {
+    hooks?.beforeReplace?.(targetDbPath, stagingPath)
+    removeSidecars(targetDbPath)
 
-  if (integrity !== 'ok') {
-    throw new Error(`Restored database failed integrity_check: ${integrity}`)
+    if (existsSync(targetDbPath)) {
+      renameSync(targetDbPath, displacedPath)
+      targetMovedAside = true
+    }
+
+    renameSync(stagingPath, targetDbPath)
+    stagingMovedIn = true
+
+    hooks?.afterReplaceBeforeReopen?.(targetDbPath)
+
+    // Step 4: Reopen through real initDatabase() and validate integrity & foreign keys
+    const restored = initDatabase(targetDataDir)
+    const integrity =
+      (restored.pragma('integrity_check') as Array<{ integrity_check: string }>)[0]
+        ?.integrity_check ?? 'unknown'
+    const fkIssues = restored.pragma('foreign_key_check') as unknown[]
+
+    if (integrity !== 'ok') {
+      throw new Error(`Restored database failed integrity_check: ${integrity}`)
+    }
+    if (fkIssues.length > 0) {
+      throw new Error(`Restored database failed foreign_key_check: ${JSON.stringify(fkIssues)}`)
+    }
+
+    // Cleanup displaced temp copy only after successful reopen & validation (keep safetyBackupPath!)
+    if (targetMovedAside && existsSync(displacedPath)) {
+      try {
+        unlinkSync(displacedPath)
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return { restoredDbPath: targetDbPath, safetyBackupPath, integrity, fkIssues }
+  } catch (err) {
+    // Rollback attempt: restore displaced previous target safely
+    closeDatabase()
+    removeSidecars(targetDbPath)
+
+    if (stagingMovedIn && existsSync(targetDbPath)) {
+      try {
+        unlinkSync(targetDbPath)
+      } catch {
+        // Non-fatal
+      }
+    }
+    if (targetMovedAside && existsSync(displacedPath)) {
+      renameSync(displacedPath, targetDbPath)
+    } else if (!existsSync(targetDbPath) && safetyBackupPath && existsSync(safetyBackupPath)) {
+      copyFileSync(safetyBackupPath, targetDbPath)
+    }
+    if (existsSync(stagingPath)) {
+      try {
+        unlinkSync(stagingPath)
+      } catch {
+        // Non-fatal
+      }
+    }
+    throw err
   }
-  if (fkIssues.length > 0) {
-    throw new Error(`Restored database failed foreign_key_check: ${JSON.stringify(fkIssues)}`)
-  }
-
-  return { restoredDbPath: targetDbPath, integrity, fkIssues }
 }
 
-function runMigrations(db: Database.Database, dbPath: string): void {
+export function runMigrations(
+  db: Database.Database,
+  dbPath: string,
+  migrationsList: Migration[] = MIGRATIONS
+): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -556,7 +683,7 @@ function runMigrations(db: Database.Database, dbPath: string): void {
     (appliedStmt.all() as Array<{ version: number }>).map((row) => row.version)
   )
 
-  const pending = MIGRATIONS.filter((m) => !applied.has(m.version))
+  const pending = migrationsList.filter((m) => !applied.has(m.version))
   if (pending.length > 0 && applied.size > 0) {
     // Automatic pre-migration backup on existing populated databases
     createDatabaseBackup(db, dbPath, `v${pending[0].version}`)
