@@ -305,4 +305,80 @@ describe('Phase 07 — Hardened Backup Restore Drill & Real Migration Runner Saf
     expect((db.pragma('integrity_check') as Array<{ integrity_check: string }>)[0].integrity_check).toBe('ok')
     expect(db.pragma('foreign_key_check') as unknown[]).toHaveLength(0)
   })
+
+  it('exercises the actual v4 foreign_keys OFF/ON rebuild branch, rolls back partial failure, and restores foreign_keys=1', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-v4-fk-rollback-'))
+    dirs.push(tempDir)
+    const rawDbPath = join(tempDir, 'af-shoes-erp.db')
+    const rawDb = new Database(rawDbPath)
+
+    try {
+      rawDb.pragma('journal_mode = WAL')
+      rawDb.pragma('foreign_keys = ON')
+      const fkBefore = (rawDb.pragma('foreign_keys') as Array<{ foreign_keys: number }>)[0].foreign_keys
+      expect(fkBefore).toBe(1)
+
+      // Minimal v1-v3 baseline tables so version 4 enters the real rebuildsStockTx (version === 4) branch
+      rawDb.exec(`
+        CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
+        INSERT INTO schema_migrations VALUES
+          (1, 'create_product_catalog_schema', '2026-12-19'),
+          (2, 'create_stock_inventory_schema', '2026-12-20'),
+          (3, 'create_factory_purchase_schema', '2026-12-20');
+        CREATE TABLE stock_locations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          location_type TEXT NOT NULL CHECK (location_type IN ('shop', 'warehouse')),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO stock_locations (code, name, location_type, is_active, created_at)
+          VALUES ('EXISTING', 'Existing Location', 'warehouse', 1, '2026-12-20');
+      `)
+
+      const failingV4 = [
+        {
+          version: 4,
+          name: 'simulated_failing_v4_rebuild',
+          sql: `
+            CREATE TABLE temp_v4_partial (id INTEGER PRIMARY KEY, note TEXT NOT NULL);
+            INSERT INTO temp_v4_partial (id, note) VALUES (1, 'must roll back');
+            INSERT INTO stock_locations (code, name, location_type, is_active, created_at)
+              VALUES ('SHOULD_ROLLBACK', 'Temp', 'shop', 1, '2026-12-20');
+            THIS IS INTENTIONALLY INVALID SQL INSIDE V4 REBUILD;
+          `
+        }
+      ]
+
+      expect(() => runMigrations(rawDb, rawDbPath, failingV4)).toThrow()
+
+      // Partial table and insert rolled back; version 4 NOT recorded
+      const partialTable = rawDb
+        .prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='table' AND name='temp_v4_partial'")
+        .get() as { c: number }
+      const rolledBackRow = rawDb
+        .prepare("SELECT COUNT(*) as c FROM stock_locations WHERE code='SHOULD_ROLLBACK'")
+        .get() as { c: number }
+      const v4Recorded = rawDb
+        .prepare('SELECT COUNT(*) as c FROM schema_migrations WHERE version = 4')
+        .get() as { c: number }
+      const existingRow = rawDb
+        .prepare("SELECT COUNT(*) as c FROM stock_locations WHERE code='EXISTING'")
+        .get() as { c: number }
+
+      expect(partialTable.c).toBe(0)
+      expect(rolledBackRow.c).toBe(0)
+      expect(v4Recorded.c).toBe(0)
+      expect(existingRow.c).toBe(1)
+
+      // foreign_keys MUST be restored to 1, integrity_check == ok, foreign_key_check == []
+      const fkAfter = (rawDb.pragma('foreign_keys') as Array<{ foreign_keys: number }>)[0].foreign_keys
+      expect(fkAfter).toBe(1)
+      expect((rawDb.pragma('integrity_check') as Array<{ integrity_check: string }>)[0].integrity_check).toBe('ok')
+      expect(rawDb.pragma('foreign_key_check') as unknown[]).toHaveLength(0)
+    } finally {
+      rawDb.close()
+    }
+  })
 })
