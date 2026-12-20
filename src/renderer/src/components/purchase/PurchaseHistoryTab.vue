@@ -196,12 +196,37 @@ async function confirmDraft(p: PurchaseRecord): Promise<void> {
         <div v-if="detailModal.inwardBatches.length === 0" style="font-size: 11px; color: #64748b">
           No goods received yet.
         </div>
-        <ul v-else style="margin: 0 0 10px; padding-inline-start: 18px; font-size: 11.5px">
-          <li v-for="b in detailModal.inwardBatches" :key="b.id">
-            <strong>{{ b.batchNo }}</strong> · {{ b.receivingDate }} · {{ b.locationName }} ·
-            {{ b.totalReceivedPairs }} pairs (Tx #{{ b.stockTransactionId }})
-          </li>
-        </ul>
+        <div v-else style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px">
+          <div v-for="b in detailModal.inwardBatches" :key="b.id" class="sub-box" style="padding: 8px">
+            <div style="font-size: 11.5px; margin-bottom: 4px">
+              <strong>{{ b.batchNo }}</strong> · {{ b.receivingDate }} · {{ b.locationName }} ·
+              <strong>{{ b.totalReceivedPairs }} pairs</strong> (Stock Tx #{{ b.stockTransactionId }})
+            </div>
+            <table class="erp-table" style="font-size: 10.5px">
+              <thead>
+                <tr>
+                  <th>Article / Color</th>
+                  <th style="text-align: center">36</th><th style="text-align: center">37</th>
+                  <th style="text-align: center">38</th><th style="text-align: center">39</th>
+                  <th style="text-align: center">40</th><th style="text-align: center">41</th>
+                  <th style="text-align: end">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="bl in b.lines" :key="bl.id">
+                  <td><strong>{{ bl.articleCode }}</strong> — {{ bl.colorName }}</td>
+                  <td style="text-align: center">{{ bl.sizes[36] }}</td>
+                  <td style="text-align: center">{{ bl.sizes[37] }}</td>
+                  <td style="text-align: center">{{ bl.sizes[38] }}</td>
+                  <td style="text-align: center">{{ bl.sizes[39] }}</td>
+                  <td style="text-align: center">{{ bl.sizes[40] }}</td>
+                  <td style="text-align: center">{{ bl.sizes[41] }}</td>
+                  <td style="text-align: end"><strong>{{ bl.receivedPairs }}</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" @click="detailModal = null">Close</button>
         </div>

@@ -15,6 +15,7 @@ export type InventorySubTab =
   | 'opening'
   | 'ledger'
   | 'adjustment'
+  | 'damaged'
   | 'transfer'
   | 'reports'
 

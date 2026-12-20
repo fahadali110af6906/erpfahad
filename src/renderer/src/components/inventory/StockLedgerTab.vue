@@ -44,12 +44,18 @@ function formatMovement(type: MovementType): string {
       return 'Warehouse → Shop'
     case 'factory_purchase_inward':
       return 'Purchase Inward'
+    case 'damaged_stock_loss':
+      return 'Damaged / Wasted Loss'
+    case 'damaged_stock_reversal':
+      return 'Damage Reversal'
   }
 }
 
 function movementBadgeClass(type: MovementType): string {
   if (type === 'opening_stock') return 'status-transit'
   if (type === 'factory_purchase_inward') return 'status-transit'
+  if (type === 'damaged_stock_loss') return 'status-pending'
+  if (type === 'damaged_stock_reversal') return 'status-ready'
   if (type === 'adjustment_increase') return 'status-ready'
   if (type === 'adjustment_decrease') return 'status-pending'
   return 'status-draft'
@@ -103,6 +109,8 @@ function movementBadgeClass(type: MovementType): string {
         <option value="factory_purchase_inward">Purchase Inward</option>
         <option value="adjustment_increase">Adj. Increase</option>
         <option value="adjustment_decrease">Adj. Decrease</option>
+        <option value="damaged_stock_loss">Damaged / Wasted Loss</option>
+        <option value="damaged_stock_reversal">Damage Reversal</option>
         <option value="transfer_shop_to_warehouse">Shop → Warehouse</option>
         <option value="transfer_warehouse_to_shop">Warehouse → Shop</option>
       </select>

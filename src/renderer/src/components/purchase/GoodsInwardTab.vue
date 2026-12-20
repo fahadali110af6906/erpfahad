@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { PackageCheck } from 'lucide-vue-next'
-import { emptySizeQuantities, SHOE_SIZES, sumSizeQuantities, type SizeQuantities } from '@shared/inventory'
+import { expandPacketsToSizes, SHOE_SIZES, sumSizeQuantities } from '@shared/inventory'
 import { useAppStore } from '../../stores/appStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
 import { useStockStore } from '../../stores/stockStore'
@@ -20,7 +20,8 @@ const errorMsg = ref<string | null>(null)
 const saving = ref(false)
 const confirmOpen = ref(false)
 
-const lineInputs = reactive<Record<number, SizeQuantities>>({})
+// STRICT PACKING MODEL: Complete packet counts ONLY per line (NO editable individual sizes).
+const packetInputs = reactive<Record<number, number>>({})
 
 const receivablePurchases = computed(() =>
   purchaseStore.purchases.filter(
@@ -32,41 +33,50 @@ const activePurchase = computed(
   () => receivablePurchases.value.find((p) => p.id === selectedPurchaseId.value) ?? null
 )
 
-function initLineInputs(): void {
+function initPacketInputs(): void {
   const p = activePurchase.value
   if (!p) return
   for (const line of p.lines) {
-    if (!lineInputs[line.id]) {
-      lineInputs[line.id] = { ...line.pendingSizes }
+    if (packetInputs[line.id] === undefined) {
+      packetInputs[line.id] = line.pendingPackets
     }
   }
 }
 
-watch(activePurchase, initLineInputs)
+watch(activePurchase, initPacketInputs)
 
 onMounted(async () => {
   await Promise.all([purchaseStore.loadPurchases(), stockStore.loadLocations()])
   if (!locationId.value && stockStore.locations.length > 0) {
-    locationId.value = stockStore.locations.find((l) => l.code === 'WAREHOUSE')?.id ?? stockStore.locations[0].id
+    locationId.value =
+      stockStore.locations.find((l) => l.code === 'WAREHOUSE')?.id ?? stockStore.locations[0].id
   }
   if (!selectedPurchaseId.value && receivablePurchases.value.length > 0) {
     selectedPurchaseId.value = receivablePurchases.value[0].id
   }
-  initLineInputs()
+  initPacketInputs()
 })
 
-const totalReceivingPairs = computed(() => {
+const totalReceivingPackets = computed(() => {
   if (!activePurchase.value) return 0
   return activePurchase.value.lines.reduce(
-    (sum, line) => sum + sumSizeQuantities(lineInputs[line.id] ?? emptySizeQuantities()),
+    (sum, line) => sum + Math.max(0, Number(packetInputs[line.id]) || 0),
     0
   )
 })
 
-function fillRemaining(): void {
+const totalReceivingPairs = computed(() => {
+  if (!activePurchase.value) return 0
+  return activePurchase.value.lines.reduce((sum, line) => {
+    const pkts = Math.max(0, Number(packetInputs[line.id]) || 0)
+    return sum + sumSizeQuantities(expandPacketsToSizes(line.packingType, pkts))
+  }, 0)
+})
+
+function fillAllPending(): void {
   if (!activePurchase.value) return
   for (const line of activePurchase.value.lines) {
-    lineInputs[line.id] = { ...line.pendingSizes }
+    packetInputs[line.id] = line.pendingPackets
   }
 }
 
@@ -86,14 +96,7 @@ async function submitInward(): Promise<void> {
       notes: notes.value.trim(),
       lines: activePurchase.value.lines.map((line) => ({
         purchaseLineId: line.id,
-        sizes: {
-          36: Number(lineInputs[line.id]?.[36]) || 0,
-          37: Number(lineInputs[line.id]?.[37]) || 0,
-          38: Number(lineInputs[line.id]?.[38]) || 0,
-          39: Number(lineInputs[line.id]?.[39]) || 0,
-          40: Number(lineInputs[line.id]?.[40]) || 0,
-          41: Number(lineInputs[line.id]?.[41]) || 0
-        }
+        packetCount: Math.max(0, Number(packetInputs[line.id]) || 0)
       }))
     })
     if (!res.ok) {
@@ -116,13 +119,13 @@ async function submitInward(): Promise<void> {
   <div class="panel-card">
     <div class="catalog-header-row">
       <div>
-        <h2 class="panel-title" style="font-size: 16px">Goods Inward &amp; Partial / Full Receiving</h2>
+        <h2 class="panel-title" style="font-size: 16px">Goods Inward — Complete Packets / Items Only</h2>
         <div style="font-size: 11px; color: #64748b">
-          Posts an immutable inward batch and updates Phase 05 stock ledger &amp; balances atomically.
+          Partial deliveries are accepted strictly in complete 6-pair packets or 12-pair items. Size distribution is generated automatically (read-only).
         </div>
       </div>
-      <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="fillRemaining">
-        Fill All Remaining
+      <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="fillAllPending">
+        Fill All Pending Packets
       </button>
     </div>
 
@@ -161,32 +164,47 @@ async function submitInward(): Promise<void> {
           <thead>
             <tr>
               <th>Article &amp; Color</th>
-              <th v-for="s in SHOE_SIZES" :key="s" style="text-align: center">{{ s }} (Recv / Pend)</th>
-              <th style="text-align: end">Batch Total</th>
+              <th>Packing</th>
+              <th style="text-align: center">Ordered Pkts</th>
+              <th style="text-align: center">Received Pkts</th>
+              <th style="text-align: center">Pending Pkts</th>
+              <th style="text-align: center">Receiving Pkts *</th>
+              <th v-for="s in SHOE_SIZES" :key="s" style="text-align: center">{{ s }} (auto)</th>
+              <th style="text-align: end">Batch Pairs</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="line in activePurchase.lines" :key="line.id">
               <td>
                 <strong>{{ line.articleCode }}</strong> — {{ line.colorName }}
-                <div style="font-size: 9.5px; color: #64748b">
-                  Pending: {{ line.pendingPairs }} / {{ line.orderedPairs }} Pairs
-                </div>
               </td>
-              <td v-for="s in SHOE_SIZES" :key="s" style="text-align: center">
+              <td><span class="pack-pill">{{ line.packingType }}</span></td>
+              <td class="num-cell" style="text-align: center">{{ line.packetCount }}</td>
+              <td class="num-cell" style="text-align: center">{{ line.receivedPackets }}</td>
+              <td class="num-cell" style="text-align: center"><strong>{{ line.pendingPackets }}</strong></td>
+              <td style="text-align: center">
                 <input
-                  v-if="lineInputs[line.id]"
-                  v-model.number="lineInputs[line.id][s]"
+                  v-model.number="packetInputs[line.id]"
                   type="number"
                   min="0"
-                  :max="line.pendingSizes[s]"
+                  :max="line.pendingPackets"
+                  step="1"
                   class="erp-input size-num-input"
-                  style="width: 52px; margin: 0 auto"
+                  style="width: 64px; margin: 0 auto"
                 />
-                <div style="font-size: 9px; color: #64748b">/ {{ line.pendingSizes[s] }}</div>
+              </td>
+              <td
+                v-for="s in SHOE_SIZES"
+                :key="s"
+                class="num-cell"
+                style="text-align: center; color: #475569; background: #f8fafc"
+              >
+                {{ expandPacketsToSizes(line.packingType, Math.max(0, Number(packetInputs[line.id]) || 0))[s] }}
               </td>
               <td class="num-cell" style="text-align: end">
-                <strong>{{ sumSizeQuantities(lineInputs[line.id] ?? emptySizeQuantities()) }}</strong>
+                <strong>
+                  {{ sumSizeQuantities(expandPacketsToSizes(line.packingType, Math.max(0, Number(packetInputs[line.id]) || 0))) }}
+                </strong>
               </td>
             </tr>
           </tbody>
@@ -195,15 +213,16 @@ async function submitInward(): Promise<void> {
 
       <div class="form-footer-bar" style="align-items: center; margin-top: 10px">
         <div style="margin-inline-end: auto; font-size: 12.5px">
-          Total Receiving This Batch: <strong>{{ totalReceivingPairs }} Pairs</strong>
+          Receiving: <strong>{{ totalReceivingPackets }} complete packets/items</strong>
+          ({{ totalReceivingPairs }} pairs)
         </div>
         <button
           type="button"
           class="btn-primary-blue"
-          :disabled="saving || totalReceivingPairs <= 0"
+          :disabled="saving || totalReceivingPackets <= 0"
           @click="confirmOpen = true"
         >
-          <PackageCheck :size="14" /> Confirm Goods Inward
+          <PackageCheck :size="14" /> Confirm Complete-Packet Inward
         </button>
       </div>
     </template>
@@ -213,8 +232,8 @@ async function submitInward(): Promise<void> {
         <h3>Confirm Inward Batch?</h3>
         <p>
           Post inward batch <strong>{{ batchNo }}</strong> with
-          <strong>{{ totalReceivingPairs }} pairs</strong> directly into stock?
-          This action is atomic and immutable.
+          <strong>{{ totalReceivingPackets }} complete packets/items</strong>
+          ({{ totalReceivingPairs }} pairs) into stock?
         </p>
         <div class="modal-actions">
           <button type="button" class="btn-secondary" @click="confirmOpen = false">Cancel</button>

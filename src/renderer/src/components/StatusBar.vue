@@ -15,20 +15,23 @@ const todayLabel = new Intl.DateTimeFormat('en-US', {
   <footer class="statusbar" aria-label="Application status bar">
     <div>
       <template v-if="catalogStore.dbConnected">
-        Catalog DB: Local SQLite Connected ({{ catalogStore.stats?.activeCount ?? 0 }} Active /
+        Local SQLite Connected ({{ catalogStore.stats?.activeCount ?? 0 }} Active /
         {{ catalogStore.stats?.archivedCount ?? 0 }} Archived Designs)
       </template>
       <template v-else>
-        Catalog DB: Not Connected
+        Database: Not Connected
       </template>
       &nbsp;|&nbsp;
-      Dashboard: Synthetic Demo Data &nbsp;|&nbsp;
-      Direction: {{ store.direction.toUpperCase() }} &nbsp;|&nbsp;
-      Stock Ledger: Active (Phase 05)
+      Packing Rule: 6-Pair &amp; 12-Pair Complete Only
+      &nbsp;|&nbsp;
+      Direction: {{ store.direction.toUpperCase() }}
+      <template v-if="store.activeModuleId === 'dashboard'">
+        &nbsp;|&nbsp; Dashboard Preview Cards: Demo
+      </template>
     </div>
     <div>
       {{ todayLabel }} &nbsp;|&nbsp;
-      AF Shoes Enterprise ERP v6.0 (Phase 05)
+      AF Shoes Enterprise ERP v6.0
     </div>
   </footer>
 </template>

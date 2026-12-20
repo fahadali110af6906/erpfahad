@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useStockStore, type InventorySubTab } from '../../stores/stockStore'
 import ProductCatalogView from '../catalog/ProductCatalogView.vue'
+import DamagedStockTab from './DamagedStockTab.vue'
 import OpeningStockTab from './OpeningStockTab.vue'
 import StockAdjustmentTab from './StockAdjustmentTab.vue'
 import StockLedgerTab from './StockLedgerTab.vue'
@@ -15,7 +16,8 @@ const TABS: Array<{ id: InventorySubTab; label: string; color: string }> = [
   { id: 'catalog', label: 'Products & Catalog', color: '#3A6CDD' },
   { id: 'opening', label: 'Opening Stock', color: '#20A168' },
   { id: 'ledger', label: 'Stock Ledger', color: '#8651BB' },
-  { id: 'adjustment', label: 'Stock Adjustment', color: '#DF5457' },
+  { id: 'adjustment', label: 'Stock Adjustment', color: '#E07F2B' },
+  { id: 'damaged', label: 'Damaged / Wasted Stock', color: '#DC2626' },
   { id: 'transfer', label: 'Shop / Warehouse Transfer', color: '#28A4B0' },
   { id: 'reports', label: 'Stock Reports', color: '#4771D5' }
 ]
@@ -46,6 +48,7 @@ const TABS: Array<{ id: InventorySubTab; label: string; color: string }> = [
     <OpeningStockTab v-else-if="stockStore.activeTab === 'opening'" />
     <StockLedgerTab v-else-if="stockStore.activeTab === 'ledger'" />
     <StockAdjustmentTab v-else-if="stockStore.activeTab === 'adjustment'" />
+    <DamagedStockTab v-else-if="stockStore.activeTab === 'damaged'" />
     <StockTransferTab v-else-if="stockStore.activeTab === 'transfer'" />
     <StockReportsTab v-else-if="stockStore.activeTab === 'reports'" />
   </div>

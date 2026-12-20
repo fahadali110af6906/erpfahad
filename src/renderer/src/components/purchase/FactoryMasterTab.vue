@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Edit3, Plus, Power, Save, Search } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { Edit3, Eye, Plus, Power, Save, Search } from 'lucide-vue-next'
 import type { FactoryRecord } from '@shared/purchase'
 import { useAppStore } from '../../stores/appStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
@@ -12,6 +12,7 @@ const search = ref('')
 const statusFilter = ref<'all' | 'active' | 'inactive'>('all')
 const editingId = ref<number | null>(null)
 const formOpen = ref(false)
+const detailFactory = ref<FactoryRecord | null>(null)
 const errorMsg = ref<string | null>(null)
 
 const code = ref('')
@@ -24,8 +25,16 @@ const notes = ref('')
 onMounted(() => void reload())
 
 async function reload(): Promise<void> {
-  await purchaseStore.loadFactories(search.value, statusFilter.value)
+  await Promise.all([
+    purchaseStore.loadFactories(search.value, statusFilter.value),
+    purchaseStore.loadPurchases()
+  ])
 }
+
+const factoryPurchases = computed(() => {
+  if (!detailFactory.value) return []
+  return purchaseStore.purchases.filter((p) => p.factoryId === detailFactory.value!.id)
+})
 
 function openNew(): void {
   editingId.value = null
@@ -153,6 +162,9 @@ async function toggleStatus(f: FactoryRecord): Promise<void> {
             </td>
             <td>
               <div class="row-actions-group">
+                <button type="button" class="row-action-btn" @click="detailFactory = f">
+                  <Eye :size="11" /> View
+                </button>
                 <button type="button" class="row-action-btn row-btn-amber" @click="openEdit(f)">
                   <Edit3 :size="11" /> Edit
                 </button>
@@ -164,6 +176,45 @@ async function toggleStatus(f: FactoryRecord): Promise<void> {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- Factory Details & Historical Purchases Modal -->
+    <div v-if="detailFactory" class="modal-backdrop" @click.self="detailFactory = null">
+      <div class="modal-card" style="width: 680px; max-width: 94vw" role="dialog" aria-modal="true">
+        <h3>{{ detailFactory.code }} — {{ detailFactory.name }}</h3>
+        <p>
+          Status: <strong>{{ detailFactory.status }}</strong> &nbsp;|&nbsp;
+          Contact: {{ detailFactory.contactPerson || '—' }} &nbsp;|&nbsp;
+          Phone: {{ detailFactory.phone }}<br />
+          Address: {{ detailFactory.address || '—' }}
+        </p>
+        <div style="font-size: 12px; font-weight: 700; margin-bottom: 6px">
+          Historical Purchases ({{ factoryPurchases.length }})
+        </div>
+        <div class="table-scroll">
+          <table class="erp-table">
+            <thead>
+              <tr><th>Purchase No.</th><th>Date</th><th>Ordered</th><th>Received</th><th>Pending</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              <tr v-if="factoryPurchases.length === 0">
+                <td colspan="6" class="table-empty-cell">No historical purchases for this factory.</td>
+              </tr>
+              <tr v-for="p in factoryPurchases" :key="p.id">
+                <td><strong>{{ p.purchaseNo }}</strong></td>
+                <td class="num-cell">{{ p.purchaseDate }}</td>
+                <td class="num-cell">{{ p.totalOrderedPairs }} pr</td>
+                <td class="num-cell">{{ p.totalReceivedPairs }} pr</td>
+                <td class="num-cell">{{ p.totalPendingPairs }} pr</td>
+                <td>{{ p.status }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" @click="detailFactory = null">Close</button>
+        </div>
+      </div>
     </div>
   </div>
 </template>
