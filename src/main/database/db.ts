@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3'
-import { copyFileSync, existsSync, mkdirSync, statSync } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 
 let dbInstance: Database.Database | null = null
@@ -492,6 +492,54 @@ export function verifyBackupDatabase(backupPath: string): {
   } finally {
     testDb.close()
   }
+}
+
+/**
+ * Safely restores af-shoes-erp.db from a verified SQLite backup inside targetDataDir.
+ * Verifies backup integrity BEFORE replacing target, clears stale -wal/-shm sidecars,
+ * reopens through initDatabase(), and validates PRAGMA integrity_check & foreign_key_check.
+ */
+export function restoreDatabaseFromBackup(
+  backupPath: string,
+  targetDataDir: string
+): { restoredDbPath: string; integrity: string; fkIssues: unknown[] } {
+  if (!existsSync(backupPath)) {
+    throw new Error(`Backup file not found: ${backupPath}`)
+  }
+  const check = verifyBackupDatabase(backupPath)
+  if (!check.ok) {
+    throw new Error(`Backup integrity check failed: ${check.integrity}`)
+  }
+
+  mkdirSync(targetDataDir, { recursive: true })
+  const targetDbPath = join(targetDataDir, 'af-shoes-erp.db')
+
+  // Close active connection if open before replacing files
+  closeDatabase()
+
+  // Remove stale WAL / SHM sidecar files safely
+  for (const suffix of ['-wal', '-shm']) {
+    const sidecar = `${targetDbPath}${suffix}`
+    if (existsSync(sidecar)) {
+      unlinkSync(sidecar)
+    }
+  }
+
+  copyFileSync(backupPath, targetDbPath)
+
+  const restored = initDatabase(targetDataDir)
+  const integrityRow = restored.pragma('integrity_check') as Array<{ integrity_check: string }>
+  const integrity = integrityRow[0]?.integrity_check ?? 'unknown'
+  const fkIssues = restored.pragma('foreign_key_check') as unknown[]
+
+  if (integrity !== 'ok') {
+    throw new Error(`Restored database failed integrity_check: ${integrity}`)
+  }
+  if (fkIssues.length > 0) {
+    throw new Error(`Restored database failed foreign_key_check: ${JSON.stringify(fkIssues)}`)
+  }
+
+  return { restoredDbPath: targetDbPath, integrity, fkIssues }
 }
 
 function runMigrations(db: Database.Database, dbPath: string): void {
