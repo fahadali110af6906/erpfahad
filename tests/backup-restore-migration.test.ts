@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createDesign } from '../src/main/database/catalogRepository'
@@ -8,13 +8,15 @@ import {
   closeDatabase,
   createDatabaseBackup,
   initDatabase,
-  restoreDatabaseFromBackup
+  restoreDatabaseFromBackup,
+  runMigrations
 } from '../src/main/database/db'
 import {
   confirmPurchase,
   createFactory,
   createPurchaseDraft,
   getPurchaseById,
+  listFactories,
   receiveInwardBatch
 } from '../src/main/database/purchaseRepository'
 import {
@@ -54,7 +56,7 @@ function snapshotCounts(db: Database.Database): Record<string, number> {
   return out
 }
 
-describe('Phase 07 — Full Backup Restore Drill & Migration Safety', () => {
+describe('Phase 07 — Hardened Backup Restore Drill & Real Migration Runner Safety', () => {
   const dirs: string[] = []
 
   afterEach(() => {
@@ -65,11 +67,8 @@ describe('Phase 07 — Full Backup Restore Drill & Migration Safety', () => {
     }
   })
 
-  it('creates real backup, simulates corrupted DB + stale WAL/SHM, restores cleanly, and reconciles 100%', () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'af-backup-drill-'))
-    dirs.push(tempDir)
+  function seedPopulatedDb(tempDir: string) {
     setSessionUserForTesting(OWNER)
-
     const db = initDatabase(tempDir)
     const dbPath = join(tempDir, 'af-shoes-erp.db')
 
@@ -138,33 +137,35 @@ describe('Phase 07 — Full Backup Restore Drill & Migration Safety', () => {
       lines: [{ purchaseLineId: pur.lines[0].id, packetCount: 2 }]
     })
 
-    const beforeCounts = snapshotCounts(db)
-    const beforeRecon = reconcileStockBalances(db)
-    expect(beforeRecon.isBalanced).toBe(true)
+    return { db, dbPath, pur }
+  }
 
-    // 1. Create real backup
+  it('creates real backup, simulates corrupted DB + stale WAL/SHM, restores cleanly, keeps safety backup & reconciles 100%', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-backup-drill-'))
+    dirs.push(tempDir)
+    const { db, dbPath, pur } = seedPopulatedDb(tempDir)
+
+    const beforeCounts = snapshotCounts(db)
     const backupPath = createDatabaseBackup(db, dbPath, 'drill')
     expect(backupPath).toBeTruthy()
 
-    // 2. Close connection and simulate corrupted DB + stale WAL/SHM sidecars
     closeDatabase()
     writeFileSync(dbPath, 'CORRUPTED_DATABASE_BYTES_SIMULATION')
     writeFileSync(`${dbPath}-wal`, 'STALE_WAL_BYTES')
     writeFileSync(`${dbPath}-shm`, 'STALE_SHM_BYTES')
 
-    // 3. Restore via application's restoreDatabaseFromBackup()
     const result = restoreDatabaseFromBackup(backupPath!, tempDir)
     expect(result.integrity).toBe('ok')
     expect(result.fkIssues).toHaveLength(0)
+    expect(result.safetyBackupPath).toBeTruthy()
+    expect(existsSync(result.safetyBackupPath!)).toBe(true)
 
-    // 4. Re-verify exact row counts, reconciliation & representative records
     const restoredDb = initDatabase(tempDir)
-    const afterCounts = snapshotCounts(restoredDb)
-    expect(afterCounts).toEqual(beforeCounts)
+    expect(snapshotCounts(restoredDb)).toEqual(beforeCounts)
 
-    const afterRecon = reconcileStockBalances(restoredDb)
-    expect(afterRecon.isBalanced).toBe(true)
-    expect(afterRecon.discrepancies).toHaveLength(0)
+    const recon = reconcileStockBalances(restoredDb)
+    expect(recon.isBalanced).toBe(true)
+    expect(recon.discrepancies).toHaveLength(0)
 
     const restoredPurchase = getPurchaseById(restoredDb, pur.id)
     expect(restoredPurchase?.purchaseNo).toBe('PUR-BAK-01')
@@ -173,37 +174,135 @@ describe('Phase 07 — Full Backup Restore Drill & Migration Safety', () => {
     expect(restoredPurchase?.status).toBe('partially_received')
   })
 
-  it('rejects restoring from a corrupted backup file without overwriting target', () => {
+  it('rejects corrupted backup AND preserves existing populated target database untouched', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'af-bad-bak-'))
     dirs.push(tempDir)
+    const { db } = seedPopulatedDb(tempDir)
+    const beforeCounts = snapshotCounts(db)
+
     const badBak = join(tempDir, 'corrupt.bak')
     writeFileSync(badBak, 'NOT_A_VALID_SQLITE_FILE')
     expect(() => restoreDatabaseFromBackup(badBak, tempDir)).toThrow()
+
+    // Original populated target DB remains untouched and balanced
+    expect(snapshotCounts(db)).toEqual(beforeCounts)
+    expect(reconcileStockBalances(db).isBalanced).toBe(true)
   })
 
-  it('rolls back cleanly on injected migration failure without corrupting existing data', () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'af-mig-fail-'))
+  it('preserves existing target database on simulated staging-copy failure', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-stage-fail-'))
     dirs.push(tempDir)
-    const db = initDatabase(tempDir)
-    db.prepare(
-      `INSERT INTO factories (code, name, contact_person, phone, address, notes, status, created_at, updated_at)
-       VALUES ('FAC-SAFE', 'Safe Factory', '', '03001119999', '', '', 'active', '2026-12-20', '2026-12-20')`
-    ).run()
+    const { db, dbPath } = seedPopulatedDb(tempDir)
+    const backupPath = createDatabaseBackup(db, dbPath, 'stage')!
 
-    const failingTx = db.transaction(() => {
-      db.exec('CREATE TABLE temp_mig_check (id INTEGER PRIMARY KEY)')
-      db.exec('THIS IS INVALID SQL TO SIMULATE MID-MIGRATION FAILURE')
+    expect(() =>
+      restoreDatabaseFromBackup(backupPath, tempDir, {
+        afterStageCopy: () => {
+          throw new Error('SIMULATED_STAGE_FAILURE')
+        }
+      })
+    ).toThrow('SIMULATED_STAGE_FAILURE')
+
+    expect(listFactories(db)).toHaveLength(1)
+    expect(reconcileStockBalances(db).isBalanced).toBe(true)
+  })
+
+  it('preserves existing target database on simulated replacement failure', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-replace-fail-'))
+    dirs.push(tempDir)
+    const { db, dbPath } = seedPopulatedDb(tempDir)
+    const backupPath = createDatabaseBackup(db, dbPath, 'replace')!
+
+    expect(() =>
+      restoreDatabaseFromBackup(backupPath, tempDir, {
+        beforeReplace: () => {
+          throw new Error('SIMULATED_REPLACE_FAILURE')
+        }
+      })
+    ).toThrow('SIMULATED_REPLACE_FAILURE')
+
+    const reopened = initDatabase(tempDir)
+    expect(listFactories(reopened)).toHaveLength(1)
+    expect(reconcileStockBalances(reopened).isBalanced).toBe(true)
+  })
+
+  it('rolls back to previous target database on simulated reopen failure and keeps safety backup', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-reopen-fail-'))
+    dirs.push(tempDir)
+    const { db, dbPath } = seedPopulatedDb(tempDir)
+    const backupPath = createDatabaseBackup(db, dbPath, 'reopen')!
+
+    // Mutate target slightly after backup so we can prove rollback restored the *pre-restore* target
+    createFactory(db, {
+      code: 'FAC-NEW',
+      name: 'Post Backup Factory',
+      contactPerson: '',
+      phone: '03007778889',
+      address: '',
+      notes: '',
+      status: 'active'
     })
 
-    expect(() => failingTx()).toThrow()
+    expect(() =>
+      restoreDatabaseFromBackup(backupPath, tempDir, {
+        afterReplaceBeforeReopen: () => {
+          throw new Error('SIMULATED_REOPEN_FAILURE')
+        }
+      })
+    ).toThrow('SIMULATED_REOPEN_FAILURE')
 
+    const recovered = initDatabase(tempDir)
+    const factoryCodes = listFactories(recovered).map((f) => f.code)
+    expect(factoryCodes).toContain('FAC-BAK')
+    expect(factoryCodes).toContain('FAC-NEW')
+    expect(reconcileStockBalances(recovered).isBalanced).toBe(true)
+  })
+
+  it('executes the real runMigrations() runner, rolls back injected failure, and restores foreign_keys=ON', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'af-real-mig-fail-'))
+    dirs.push(tempDir)
+    const db = initDatabase(tempDir)
+    const dbPath = join(tempDir, 'af-shoes-erp.db')
+
+    createFactory(db, {
+      code: 'FAC-MIG-SAFE',
+      name: 'Migration Safe Factory',
+      contactPerson: '',
+      phone: '03001119999',
+      address: '',
+      notes: '',
+      status: 'active'
+    })
+
+    const failingMigrations = [
+      {
+        version: 99,
+        name: 'simulated_failing_migration',
+        sql: `
+          CREATE TABLE temp_should_rollback (id INTEGER PRIMARY KEY);
+          INSERT INTO temp_should_rollback VALUES (1);
+          THIS IS INTENTIONALLY INVALID SQL TO FORCE ROLLBACK;
+        `
+      }
+    ]
+
+    expect(() => runMigrations(db, dbPath, failingMigrations)).toThrow()
+
+    // Partial table rolled back, migration version NOT recorded
     const tempExists = db
-      .prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='table' AND name='temp_mig_check'")
+      .prepare("SELECT COUNT(*) as c FROM sqlite_master WHERE type='table' AND name='temp_should_rollback'")
       .get() as { c: number }
-    const facExists = db
-      .prepare("SELECT COUNT(*) as c FROM factories WHERE code='FAC-SAFE'")
+    const v99Exists = db
+      .prepare('SELECT COUNT(*) as c FROM schema_migrations WHERE version = 99')
       .get() as { c: number }
     expect(tempExists.c).toBe(0)
-    expect(facExists.c).toBe(1)
+    expect(v99Exists.c).toBe(0)
+
+    // Existing data, foreign_keys state, integrity_check, and foreign_key_check all intact
+    expect(listFactories(db).some((f) => f.code === 'FAC-MIG-SAFE')).toBe(true)
+    const fkOn = (db.pragma('foreign_keys') as Array<{ foreign_keys: number }>)[0].foreign_keys
+    expect(fkOn).toBe(1)
+    expect((db.pragma('integrity_check') as Array<{ integrity_check: string }>)[0].integrity_check).toBe('ok')
+    expect(db.pragma('foreign_key_check') as unknown[]).toHaveLength(0)
   })
 })

@@ -83,7 +83,7 @@ describe('Phase 07 — Strict Packing Model & Factory Purchase Regression', () =
       colorId,
       locationId: whId,
       packingType: '12-pair',
-      packetCount: 2, // 24 pairs (4 each size)
+      packetCount: 2,
       notes: ''
     })
   })
@@ -159,7 +159,88 @@ describe('Phase 07 — Strict Packing Model & Factory Purchase Regression', () =
     expect(reconcileStockBalances(db).isBalanced).toBe(true)
   })
 
-  it('enforces inactive factory block, draft isolation, duplicate line block, partial complete-packet inward & reconciliation', () => {
+  it('rejects zero, negative, and non-integer packetCount across Adjustment, Transfer, and Goods Inward', () => {
+    const db = initDatabase(tempDir)
+    const invalidCounts = [0, -1, 1.5]
+
+    for (const badCount of invalidCounts) {
+      expect(() =>
+        postStockAdjustment(db, {
+          referenceNo: `ADJ-INV-${badCount}`,
+          transactionDate: '2026-12-20',
+          designId,
+          colorId,
+          locationId: whId,
+          adjustmentKind: 'increase',
+          direction: 'increase',
+          packingType: '6-pair',
+          packetCount: badCount,
+          reason: 'Invalid packetCount test',
+          notes: ''
+        })
+      ).toThrow()
+
+      expect(() =>
+        postStockTransfer(db, {
+          referenceNo: `TRF-INV-${badCount}`,
+          transactionDate: '2026-12-20',
+          sourceLocationId: whId,
+          destinationLocationId: shopId,
+          designId,
+          colorId,
+          packingType: '6-pair',
+          packetCount: badCount,
+          notes: ''
+        })
+      ).toThrow()
+    }
+
+    const pur = createPurchaseDraft(db, {
+      purchaseNo: 'PUR-INV-COUNT',
+      factoryId,
+      purchaseDate: '2026-12-20',
+      expectedDeliveryDate: '',
+      reference: '',
+      notes: '',
+      lines: [{ designId, colorId, packingType: '12-pair', packetCount: 3, perPairRate: 900 }]
+    })
+    confirmPurchase(db, pur.id)
+
+    for (const badCount of invalidCounts) {
+      expect(() =>
+        receiveInwardBatch(db, {
+          batchNo: `INW-INV-${badCount}`,
+          idempotencyKey: `k-inw-inv-${badCount}`,
+          purchaseId: pur.id,
+          receivingDate: '2026-12-20',
+          locationId: whId,
+          notes: '',
+          lines: [{ purchaseLineId: pur.lines[0].id, packetCount: badCount }]
+        })
+      ).toThrow()
+    }
+    expect(reconcileStockBalances(db).isBalanced).toBe(true)
+  })
+
+  it('rejects duplicate purchase lines for same design+color+packingType', () => {
+    const db = initDatabase(tempDir)
+    expect(() =>
+      createPurchaseDraft(db, {
+        purchaseNo: 'PUR-DUPLINE',
+        factoryId,
+        purchaseDate: '2026-12-20',
+        expectedDeliveryDate: '',
+        reference: '',
+        notes: '',
+        lines: [
+          { designId, colorId, packingType: '12-pair', packetCount: 2, perPairRate: 900 },
+          { designId, colorId, packingType: '12-pair', packetCount: 3, perPairRate: 900 }
+        ]
+      })
+    ).toThrow(/Duplicate purchase line/i)
+  })
+
+  it('enforces inactive factory block, draft isolation, partial complete-packet inward, idempotency, over-receipt block & reconciliation', () => {
     const db = initDatabase(tempDir)
     const beforePairs = getStockOverview(db, {}).summary.totalPairs
 
@@ -174,7 +255,6 @@ describe('Phase 07 — Strict Packing Model & Factory Purchase Regression', () =
     })
     expect(getStockOverview(db, {}).summary.totalPairs).toBe(beforePairs)
 
-    // Deactivate factory -> new purchase blocked, existing draft history remains intact
     setFactoryStatus(db, factoryId, 'inactive')
     expect(() =>
       createPurchaseDraft(db, {
@@ -204,7 +284,6 @@ describe('Phase 07 — Strict Packing Model & Factory Purchase Regression', () =
     expect(updated.lines[0].pendingPackets).toBe(3)
     expect(updated.status).toBe('partially_received')
 
-    // Duplicate idempotency key rejected
     expect(() =>
       receiveInwardBatch(db, {
         batchNo: 'INW-REG-DUP',
@@ -217,7 +296,6 @@ describe('Phase 07 — Strict Packing Model & Factory Purchase Regression', () =
       })
     ).toThrow(/Duplicate inward/i)
 
-    // Over-receipt rejected
     expect(() =>
       receiveInwardBatch(db, {
         batchNo: 'INW-REG-OVER',

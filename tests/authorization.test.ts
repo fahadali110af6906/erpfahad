@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { createDesign } from '../src/main/database/catalogRepository'
+import {
+  createDesign,
+  listDesigns,
+  setDesignStatus,
+  updateDesign
+} from '../src/main/database/catalogRepository'
 import {
   createDamagedException,
   listDamagedExceptions,
@@ -147,15 +152,130 @@ describe('Phase 07 — Main-Process Owner / Non-Owner Authorization', () => {
     rmSync(tempDir, { recursive: true, force: true })
   })
 
-  it('denies ALL protected operations when session role is staff and leaves DB untouched', () => {
+  it('allows owner for createDesign, updateDesign, setDesignStatus, updateFactory and updatePurchaseDraft', () => {
     const db = initDatabase(tempDir)
+    setSessionUserForTesting(OWNER)
+
+    const created = createDesign(
+      db,
+      {
+        articleCode: 'AF-OWN-2',
+        name: 'Owner Created Sandal',
+        description: '',
+        status: 'active',
+        perPairPrice: 950,
+        colors: [{ colorName: 'Red', hexCode: '#DC2626' }],
+        packings: [
+          createDefaultPackingConfig('6-pair', true),
+          createDefaultPackingConfig('12-pair', true)
+        ],
+        removeImage: false
+      },
+      tempDir
+    )
+    expect(created.articleCode).toBe('AF-OWN-2')
+
+    const updated = updateDesign(
+      db,
+      created.id,
+      {
+        articleCode: 'AF-OWN-2',
+        name: 'Owner Updated Sandal',
+        description: 'Updated description',
+        status: 'active',
+        perPairPrice: 1050,
+        colors: [{ colorName: 'Red', hexCode: '#DC2626' }],
+        packings: [
+          createDefaultPackingConfig('6-pair', true),
+          createDefaultPackingConfig('12-pair', true)
+        ],
+        removeImage: false
+      },
+      tempDir
+    )
+    expect(updated.name).toBe('Owner Updated Sandal')
+    expect(updated.perPairPrice).toBe(1050)
+
+    const archived = setDesignStatus(db, created.id, 'archived', tempDir)
+    expect(archived.status).toBe('archived')
+
+    const facUpdated = updateFactory(db, factoryId, {
+      code: 'FAC-A',
+      name: 'Auth Factory Updated',
+      contactPerson: 'Ali Khan',
+      phone: '03001112223',
+      address: 'Lahore',
+      notes: 'Updated by owner',
+      status: 'active'
+    })
+    expect(facUpdated.name).toBe('Auth Factory Updated')
+
+    const draftUpdated = updatePurchaseDraft(db, draftPurchaseId, {
+      purchaseNo: 'PUR-DRF',
+      factoryId,
+      purchaseDate: '2026-12-20',
+      expectedDeliveryDate: '',
+      reference: 'UPD-1',
+      notes: 'Updated by owner',
+      lines: [{ designId, colorId, packingType: '6-pair', packetCount: 3, perPairRate: 650 }]
+    })
+    expect(draftUpdated.totalOrderedPairs).toBe(18)
+    expect(draftUpdated.totalAmount).toBe(11700)
+  })
+
+  it('denies ALL protected operations (including Catalog) when session role is staff and leaves DB untouched', () => {
+    const db = initDatabase(tempDir)
+    const beforeDesigns = listDesigns(db, { status: 'all' }, tempDir).length
     const beforeFactories = listFactories(db).length
     const beforePurchases = listPurchases(db).length
     const beforeLedger = listStockLedger(db).length
     const beforeDamaged = listDamagedExceptions(db).length
 
-    // Switch to non-owner role in trusted main-process session
     setSessionUserForTesting(STAFF)
+
+    // Catalog mutations
+    expect(() =>
+      createDesign(
+        db,
+        {
+          articleCode: 'AF-STAFF',
+          name: 'Unauthorized Design',
+          description: '',
+          status: 'active',
+          perPairPrice: 900,
+          colors: [{ colorName: 'Black', hexCode: '#1F2937' }],
+          packings: [
+            createDefaultPackingConfig('6-pair', true),
+            createDefaultPackingConfig('12-pair', true)
+          ],
+          removeImage: false
+        },
+        tempDir
+      )
+    ).toThrow(/Authorization denied/i)
+
+    expect(() =>
+      updateDesign(
+        db,
+        designId,
+        {
+          articleCode: 'AF-AUTH',
+          name: 'Hijacked Name',
+          description: '',
+          status: 'active',
+          perPairPrice: 1,
+          colors: [{ colorName: 'Black', hexCode: '#1F2937' }],
+          packings: [
+            createDefaultPackingConfig('6-pair', true),
+            createDefaultPackingConfig('12-pair', true)
+          ],
+          removeImage: false
+        },
+        tempDir
+      )
+    ).toThrow(/Authorization denied/i)
+
+    expect(() => setDesignStatus(db, designId, 'archived', tempDir)).toThrow(/Authorization denied/i)
 
     // Factory operations
     expect(() =>
@@ -287,6 +407,7 @@ describe('Phase 07 — Main-Process Owner / Non-Owner Authorization', () => {
     ).toThrow(/Authorization denied/i)
 
     // Verify ZERO DB mutation occurred
+    expect(listDesigns(db, { status: 'all' }, tempDir).length).toBe(beforeDesigns)
     expect(listFactories(db).length).toBe(beforeFactories)
     expect(listPurchases(db).length).toBe(beforePurchases)
     expect(listStockLedger(db).length).toBe(beforeLedger)
@@ -297,6 +418,25 @@ describe('Phase 07 — Main-Process Owner / Non-Owner Authorization', () => {
   it('ignores spoofed renderer userRole/userId fields when session is staff', () => {
     const db = initDatabase(tempDir)
     setSessionUserForTesting(STAFF)
+
+    expect(() =>
+      createDesign(
+        db,
+        {
+          articleCode: 'AF-SPOOF',
+          name: 'Spoof Design',
+          description: '',
+          status: 'active',
+          perPairPrice: 1000,
+          colors: [{ colorName: 'Black', hexCode: '#1F2937' }],
+          packings: [createDefaultPackingConfig('6-pair', true)],
+          removeImage: false,
+          userRole: 'owner',
+          userId: 'owner-local'
+        } as never,
+        tempDir
+      )
+    ).toThrow(/Authorization denied/i)
 
     expect(() =>
       postStockAdjustment(db, {
@@ -311,7 +451,6 @@ describe('Phase 07 — Main-Process Owner / Non-Owner Authorization', () => {
         packetCount: 1,
         reason: 'Spoof attempt',
         notes: '',
-        // Attempted spoof fields (must never grant owner role)
         userRole: 'owner',
         userId: 'owner-local'
       } as never)
