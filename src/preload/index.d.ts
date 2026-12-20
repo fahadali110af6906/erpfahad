@@ -7,6 +7,17 @@ import type {
   ProductDesignRecord,
   SaveDesignInput
 } from '../shared/catalog'
+import type {
+  OpeningStockInput,
+  ReconciliationResult,
+  StockAdjustmentInput,
+  StockFilter,
+  StockLedgerEntry,
+  StockLocationRecord,
+  StockMatrixRow,
+  StockOverviewResult,
+  StockTransferInput
+} from '../shared/inventory'
 
 export interface AppInfo {
   name: string
@@ -39,6 +50,27 @@ export interface CatalogBridgeApi {
   pickImage: () => Promise<CatalogApiResult<PickedImageResult | null>>
 }
 
+export interface StockBridgeApi {
+  listLocations: () => Promise<CatalogApiResult<StockLocationRecord[]>>
+  getOverview: (filter?: Partial<StockFilter>) => Promise<CatalogApiResult<StockOverviewResult>>
+  getMatrix: (filter?: Partial<StockFilter>) => Promise<CatalogApiResult<StockMatrixRow[]>>
+  listLedger: (filter?: Partial<StockFilter>) => Promise<CatalogApiResult<StockLedgerEntry[]>>
+  postOpeningStock: (
+    input: OpeningStockInput
+  ) => Promise<CatalogApiResult<{ transactionId: number; referenceNo: string; totalPairs: number }>>
+  postAdjustment: (
+    input: StockAdjustmentInput
+  ) => Promise<
+    CatalogApiResult<{ transactionId: number; referenceNo: string; totalPairsChanged: number }>
+  >
+  postTransfer: (
+    input: StockTransferInput
+  ) => Promise<
+    CatalogApiResult<{ transactionId: number; referenceNo: string; totalPairsMoved: number }>
+  >
+  reconcile: () => Promise<CatalogApiResult<ReconciliationResult>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -47,6 +79,7 @@ export interface AfErpApi {
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
   getAppInfo: () => Promise<AppInfo>
   catalog: CatalogBridgeApi
+  stock: StockBridgeApi
 }
 
 declare global {

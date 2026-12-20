@@ -25,6 +25,16 @@ const api: AfErpApi = {
     updateDesign: (id, input) => ipcRenderer.invoke('catalog:update', id, input),
     setDesignStatus: (id, status) => ipcRenderer.invoke('catalog:set-status', id, status),
     pickImage: () => ipcRenderer.invoke('catalog:pick-image')
+  },
+  stock: {
+    listLocations: () => ipcRenderer.invoke('stock:locations'),
+    getOverview: (filter) => ipcRenderer.invoke('stock:overview', filter),
+    getMatrix: (filter) => ipcRenderer.invoke('stock:matrix', filter),
+    listLedger: (filter) => ipcRenderer.invoke('stock:ledger', filter),
+    postOpeningStock: (input) => ipcRenderer.invoke('stock:opening-post', input),
+    postAdjustment: (input) => ipcRenderer.invoke('stock:adjustment-post', input),
+    postTransfer: (input) => ipcRenderer.invoke('stock:transfer-post', input),
+    reconcile: () => ipcRenderer.invoke('stock:reconcile')
   }
 }
 

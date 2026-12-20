@@ -101,8 +101,117 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_product_images_design
         ON product_image_metadata(design_id);
     `
+  },
+  {
+    version: 2,
+    name: 'create_stock_inventory_schema',
+    sql: `
+      CREATE TABLE IF NOT EXISTS stock_locations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        location_type TEXT NOT NULL CHECK (location_type IN ('shop', 'warehouse')),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS stock_balances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        quantity_pairs INTEGER NOT NULL DEFAULT 0 CHECK (quantity_pairs >= 0),
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        UNIQUE (design_id, color_id, location_id, size)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_stock_balances_lookup
+        ON stock_balances(design_id, color_id, location_id);
+
+      CREATE TABLE IF NOT EXISTS stock_transactions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening_stock',
+            'adjustment_increase',
+            'adjustment_decrease',
+            'transfer_shop_to_warehouse',
+            'transfer_warehouse_to_shop'
+          )
+        ),
+        transaction_date TEXT NOT NULL,
+        source_location_id INTEGER NULL,
+        destination_location_id INTEGER NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_stock_transactions_date_type
+        ON stock_transactions(transaction_date, movement_type);
+
+      CREATE TABLE IF NOT EXISTS stock_transaction_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transaction_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        delta_pairs INTEGER NOT NULL CHECK (delta_pairs != 0),
+        packing_type_ref TEXT NULL CHECK (packing_type_ref IN ('6-pair', '12-pair') OR packing_type_ref IS NULL),
+        packet_count_ref INTEGER NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_stock_tx_lines_tx
+        ON stock_transaction_lines(transaction_id);
+
+      CREATE INDEX IF NOT EXISTS idx_stock_tx_lines_key
+        ON stock_transaction_lines(design_id, color_id, location_id, size);
+
+      CREATE TABLE IF NOT EXISTS stock_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transaction_id INTEGER NOT NULL UNIQUE,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        source_location_id INTEGER NOT NULL,
+        destination_location_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        total_pairs_moved INTEGER NOT NULL CHECK (total_pairs_moved > 0),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT
+      );
+    `
   }
 ]
+
+function seedDefaultLocations(db: Database.Database): void {
+  const now = new Date().toISOString()
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO stock_locations (code, name, location_type, is_active, created_at)
+     VALUES (?, ?, ?, 1, ?)`
+  )
+  insert.run('SHOP', 'Main Shop', 'shop', now)
+  insert.run('WAREHOUSE', 'Main Warehouse', 'warehouse', now)
+}
 
 function runMigrations(db: Database.Database): void {
   db.exec(`
@@ -130,6 +239,8 @@ function runMigrations(db: Database.Database): void {
     })
     applyTx()
   }
+
+  seedDefaultLocations(db)
 }
 
 export function initDatabase(dataDir: string): Database.Database {

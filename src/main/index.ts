@@ -17,7 +17,18 @@ import {
   setDesignStatus,
   updateDesign
 } from './database/catalogRepository'
+import {
+  getStockMatrix,
+  getStockOverview,
+  listLocations,
+  listStockLedger,
+  postOpeningStock,
+  postStockAdjustment,
+  postStockTransfer,
+  reconcileStockBalances
+} from './database/stockRepository'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
+import { getCurrentSessionUser } from './services/authSession'
 import { importProductImage } from './services/imageStorage'
 
 let mainWindow: BrowserWindow | null = null
@@ -243,6 +254,78 @@ function registerIpcHandlers(): void {
 
       const imported = importProductImage(result.filePaths[0], dataDirectory)
       return { ok: true, data: imported }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 05 — Stock & Inventory IPC handlers (trusted main-process auth + Zod validation)
+  ipcMain.handle('stock:session-user', () => {
+    return { ok: true, data: getCurrentSessionUser() }
+  })
+
+  ipcMain.handle('stock:locations', () => {
+    try {
+      return { ok: true, data: listLocations(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:overview', (_event, rawFilter: unknown) => {
+    try {
+      return { ok: true, data: getStockOverview(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:matrix', (_event, rawFilter: unknown) => {
+    try {
+      return { ok: true, data: getStockMatrix(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:ledger', (_event, rawFilter: unknown) => {
+    try {
+      return { ok: true, data: listStockLedger(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:opening-post', (_event, rawInput: unknown) => {
+    try {
+      const result = postOpeningStock(getDatabase(), rawInput as never)
+      return { ok: true, data: result }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:adjustment-post', (_event, rawInput: unknown) => {
+    try {
+      const result = postStockAdjustment(getDatabase(), rawInput as never)
+      return { ok: true, data: result }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:transfer-post', (_event, rawInput: unknown) => {
+    try {
+      const result = postStockTransfer(getDatabase(), rawInput as never)
+      return { ok: true, data: result }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('stock:reconcile', () => {
+    try {
+      return { ok: true, data: reconcileStockBalances(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }
