@@ -1712,3 +1712,39 @@ textarea.erp-input {
 .detail-packing-block {
   margin-top: 4px;
 }
+
+/* =====================================================================
+   PHASE 05 — STOCK & INVENTORY MANAGEMENT SUB-TABS
+   ===================================================================== */
+
+.inventory-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.subtab-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.subtab-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.subtab-pill:hover:not(.active) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}

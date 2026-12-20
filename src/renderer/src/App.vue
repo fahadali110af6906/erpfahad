@@ -6,7 +6,8 @@ import RibbonNav from './components/RibbonNav.vue'
 import BrandUtilityBar from './components/BrandUtilityBar.vue'
 import DashboardView from './components/DashboardView.vue'
 import PlannedModuleView from './components/PlannedModuleView.vue'
-import ProductCatalogView from './components/catalog/ProductCatalogView.vue'
+import StockInventoryHub from './components/inventory/StockInventoryHub.vue'
+import SizeMatrixView from './components/inventory/SizeMatrixView.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useAppStore } from './stores/appStore'
 import { useCatalogStore } from './stores/catalogStore'
@@ -42,7 +43,8 @@ onBeforeUnmount(() => {
 
     <main class="workspace">
       <DashboardView v-if="store.activeModuleId === 'dashboard'" />
-      <ProductCatalogView v-else-if="store.activeModuleId === 'stock-inventory'" />
+      <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
+      <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
       <PlannedModuleView v-else />
     </main>
 

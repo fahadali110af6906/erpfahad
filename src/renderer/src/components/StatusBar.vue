@@ -24,11 +24,11 @@ const todayLabel = new Intl.DateTimeFormat('en-US', {
       &nbsp;|&nbsp;
       Dashboard: Synthetic Demo Data &nbsp;|&nbsp;
       Direction: {{ store.direction.toUpperCase() }} &nbsp;|&nbsp;
-      Inventory Ledger: Future Phase
+      Stock Ledger: Active (Phase 05)
     </div>
     <div>
       {{ todayLabel }} &nbsp;|&nbsp;
-      AF Shoes Enterprise ERP v6.0 (Phase 04)
+      AF Shoes Enterprise ERP v6.0 (Phase 05)
     </div>
   </footer>
 </template>
