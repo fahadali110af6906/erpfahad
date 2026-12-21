@@ -733,4 +733,207 @@ describe('Phase 09 Subphase 9.1 — Owner Bootstrap, Triggers & Auth Service', (
     expect(verifyPassword('LegacyPass!2025', legacyHash)).toBe(true)
     expect(verifyPassword('WrongLegacy!2025', legacyHash)).toBe(false)
   })
+
+  it('Login fault-injection Test 1: failed login rolls back attempt count when audit INSERT fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      db.exec(`
+        CREATE TRIGGER trg_fail_login_failure_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.login.failure'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_LOGIN_FAILURE_AUDIT_ERROR');
+        END;
+      `)
+
+      const before = findUserById(db, owner.id)!
+      expect(before.failedLoginAttempts).toBe(0)
+      expect(before.lockedUntilUtc).toBeNull()
+
+      expect(() =>
+        verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' })
+      ).toThrow(/SIMULATED_LOGIN_FAILURE_AUDIT_ERROR/)
+
+      const after = findUserById(db, owner.id)!
+      expect(after.failedLoginAttempts).toBe(0)
+      expect(after.lockedUntilUtc).toBeNull()
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.login.failure'`)
+          .get()
+      ).toEqual({ cnt: 0 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('Login fault-injection Test 2: successful login rolls back last_login_at and counter when audit INSERT fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      // Seed 2 failed attempts first
+      const t0 = Date.parse('2026-12-21T12:00:00.000Z')
+      for (let i = 1; i <= 2; i++) {
+        try {
+          verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + i * 1000)
+        } catch {
+          // expected
+        }
+      }
+      const before = findUserById(db, owner.id)!
+      expect(before.failedLoginAttempts).toBe(2)
+      expect(before.lastLoginAt).toBeNull()
+
+      db.exec(`
+        CREATE TRIGGER trg_fail_login_success_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.login.success'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_LOGIN_SUCCESS_AUDIT_ERROR');
+        END;
+      `)
+
+      expect(() =>
+        verifyLoginCredentials(
+          db,
+          { username: 'owner', password: 'StrongOwnerPassword!2026' },
+          t0 + 5000
+        )
+      ).toThrow(/SIMULATED_LOGIN_SUCCESS_AUDIT_ERROR/)
+
+      const after = findUserById(db, owner.id)!
+      expect(after.failedLoginAttempts).toBe(2)
+      expect(after.lastLoginAt).toBeNull()
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.login.success'`)
+          .get()
+      ).toEqual({ cnt: 0 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('Login fault-injection Test 3: expired lockout preserves old count & timestamp if new attempt audit fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      const t0 = Date.parse('2026-12-21T12:00:00.000Z')
+      for (let i = 1; i <= 5; i++) {
+        try {
+          verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + i * 1000)
+        } catch {
+          // expected
+        }
+      }
+      const before = findUserById(db, owner.id)!
+      expect(before.failedLoginAttempts).toBe(5)
+      expect(before.lockedUntilUtc).not.toBeNull()
+
+      db.exec(`
+        CREATE TRIGGER trg_fail_expired_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.login.failure'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_EXPIRED_LOCK_AUDIT_ERROR');
+        END;
+      `)
+
+      const afterExpiry = t0 + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000 + 20_000
+      expect(() =>
+        verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!2' }, afterExpiry)
+      ).toThrow(/SIMULATED_EXPIRED_LOCK_AUDIT_ERROR/)
+
+      // Previous DB state completely intact (old count 5 + old locked_until_utc)
+      const after = findUserById(db, owner.id)!
+      expect(after.failedLoginAttempts).toBe(5)
+      expect(after.lockedUntilUtc).toBe(before.lockedUntilUtc)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('Login fault-injection Test 4: 5th failed attempt rolls back counter and new lockout when auth.login.locked audit fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      const t0 = Date.parse('2026-12-21T12:00:00.000Z')
+      for (let i = 1; i <= 4; i++) {
+        try {
+          verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + i * 1000)
+        } catch {
+          // expected
+        }
+      }
+      const before = findUserById(db, owner.id)!
+      expect(before.failedLoginAttempts).toBe(4)
+      expect(before.lockedUntilUtc).toBeNull()
+
+      db.exec(`
+        CREATE TRIGGER trg_fail_lock_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.login.locked'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_LOCK_AUDIT_ERROR');
+        END;
+      `)
+
+      expect(() =>
+        verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + 5000)
+      ).toThrow(/SIMULATED_LOCK_AUDIT_ERROR/)
+
+      const after = findUserById(db, owner.id)!
+      expect(after.failedLoginAttempts).toBe(4)
+      expect(after.lockedUntilUtc).toBeNull()
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.login.locked'`)
+          .get()
+      ).toEqual({ cnt: 0 })
+
+      // Once trigger removed, 5th failure commits counter=5, locked_until_utc, AND auth.login.locked together
+      db.exec('DROP TRIGGER trg_fail_lock_audit;')
+      try {
+        verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + 6000)
+        expect.fail('5th failure must lock')
+      } catch (err) {
+        expect((err as AuthServiceError).code).toBe('ACCOUNT_LOCKED')
+      }
+      const locked = findUserById(db, owner.id)!
+      expect(locked.failedLoginAttempts).toBe(5)
+      expect(locked.lockedUntilUtc).not.toBeNull()
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.login.locked'`)
+          .get()
+      ).toEqual({ cnt: 1 })
+    } finally {
+      db.close()
+    }
+  })
 })

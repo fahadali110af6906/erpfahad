@@ -12,13 +12,13 @@ import {
 } from '../../shared/auth'
 import { appendAuditEvent } from '../database/auditRepository'
 import {
+  commitFailedLoginWithAudit,
+  commitSuccessfulLoginWithAudit,
   findUserById,
   findUserByUsername,
   hasOwnerAccount,
   insertFirstOwnerWithRecovery,
   listActiveRecoveryCodes,
-  recordFailedLoginAttempt,
-  resetLoginSuccessState,
   rotateRecoveryCodeAtomic,
   toPublicUserDto
 } from '../database/authRepository'
@@ -145,7 +145,8 @@ export function verifyLoginCredentials(
   }
 
   // Enforce active lockout even if correct password is supplied.
-  // If lockout has expired, start a fresh 5-attempt cycle before evaluating this attempt.
+  // If lockout has expired, evaluate the new attempt as a fresh 5-attempt cycle
+  // purely in memory first — database mutation happens atomically with audit commit.
   let effectiveAttempts = user.failedLoginAttempts
   if (user.lockedUntilUtc) {
     const lockUntilMs = Date.parse(user.lockedUntilUtc)
@@ -166,14 +167,14 @@ export function verifyLoginCredentials(
         user.lockedUntilUtc
       )
     }
-    // Lockout window expired -> reset counter and clear lock before new attempt
+    // Lockout window expired -> start fresh cycle (committed atomically with audit below)
     effectiveAttempts = 0
-    recordFailedLoginAttempt(db, user.id, 0, null)
   }
 
+  // Expensive scrypt verification executes STRICTLY outside any SQLite transaction.
   const passwordOk = verifyPassword(parsed.data.password, user.passwordHash)
 
-  // Disabled account: NEVER disclose disabled status (Decision B)
+  // Disabled account: NEVER disclose disabled status (Decision B); no state mutation.
   if (!user.isActive) {
     appendAuditEvent(db, {
       actorUserId: user.id,
@@ -195,19 +196,11 @@ export function verifyLoginCredentials(
       ? new Date(nowMs + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000).toISOString()
       : null
 
-    recordFailedLoginAttempt(db, user.id, nextAttempts, lockedUntilUtc)
-    appendAuditEvent(db, {
-      actorUserId: user.id,
-      actorUsername: user.username,
-      actorRole: user.role,
-      eventType: shouldLock ? 'auth.login.locked' : 'auth.login.failure',
-      targetType: 'user',
-      targetId: user.id,
-      outcome: 'failure',
-      details: {
-        reason: shouldLock ? 'max_attempts_reached' : 'bad_password',
-        attemptCount: nextAttempts
-      }
+    commitFailedLoginWithAudit(db, {
+      user: { id: user.id, username: user.username, role: user.role },
+      nextAttempts,
+      lockedUntilUtc,
+      shouldLock
     })
 
     if (shouldLock && lockedUntilUtc) {
@@ -220,19 +213,11 @@ export function verifyLoginCredentials(
     throw new AuthServiceError('INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR)
   }
 
-  resetLoginSuccessState(db, user.id)
-  appendAuditEvent(db, {
-    actorUserId: user.id,
-    actorUsername: user.username,
-    actorRole: user.role,
-    eventType: 'auth.login.success',
-    targetType: 'user',
-    targetId: user.id,
-    outcome: 'success',
-    details: { method: 'password' }
+  const refreshed = commitSuccessfulLoginWithAudit(db, {
+    id: user.id,
+    username: user.username,
+    role: user.role
   })
-
-  const refreshed = findUserById(db, user.id) ?? user
   return toPublicUserDto(refreshed)
 }
 

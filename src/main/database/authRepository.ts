@@ -257,6 +257,80 @@ export function resetLoginSuccessState(db: Database.Database, userId: string): v
   ).run(now, now, userId)
 }
 
+/**
+ * Atomically updates failed-login count / lockout state AND appends the matching
+ * `auth.login.failure` or `auth.login.locked` audit event inside ONE BEGIN IMMEDIATE tx.
+ */
+export function commitFailedLoginWithAudit(
+  db: Database.Database,
+  params: {
+    user: { id: string; username: string; role: AuthRole }
+    nextAttempts: number
+    lockedUntilUtc: string | null
+    shouldLock: boolean
+  }
+): void {
+  const tx = db.transaction(() => {
+    const now = new Date().toISOString()
+    db.prepare(
+      `UPDATE users
+       SET failed_login_attempts = ?, locked_until_utc = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(params.nextAttempts, params.lockedUntilUtc, now, params.user.id)
+
+    appendAuditEvent(db, {
+      actorUserId: params.user.id,
+      actorUsername: params.user.username,
+      actorRole: params.user.role,
+      eventType: params.shouldLock ? 'auth.login.locked' : 'auth.login.failure',
+      targetType: 'user',
+      targetId: params.user.id,
+      outcome: 'failure',
+      details: {
+        reason: params.shouldLock ? 'max_attempts_reached' : 'bad_password',
+        attemptCount: params.nextAttempts
+      }
+    })
+  })
+
+  tx.immediate()
+}
+
+/**
+ * Atomically resets failed attempts, clears lockout, updates last_login_at,
+ * AND appends `auth.login.success` inside ONE BEGIN IMMEDIATE tx.
+ */
+export function commitSuccessfulLoginWithAudit(
+  db: Database.Database,
+  user: { id: string; username: string; role: AuthRole }
+): UserAuthRecord {
+  const tx = db.transaction(() => {
+    const now = new Date().toISOString()
+    db.prepare(
+      `UPDATE users
+       SET failed_login_attempts = 0, locked_until_utc = NULL, last_login_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(now, now, user.id)
+
+    appendAuditEvent(db, {
+      actorUserId: user.id,
+      actorUsername: user.username,
+      actorRole: user.role,
+      eventType: 'auth.login.success',
+      targetType: 'user',
+      targetId: user.id,
+      outcome: 'success',
+      details: { method: 'password' }
+    })
+
+    const refreshed = findUserById(db, user.id)
+    if (!refreshed) throw new Error('Failed to load user after login.')
+    return refreshed
+  })
+
+  return tx.immediate()
+}
+
 export function getSecuritySettings(db: Database.Database): SecuritySettingsDto {
   const row = db
     .prepare(
