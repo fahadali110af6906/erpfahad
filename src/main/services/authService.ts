@@ -49,7 +49,8 @@ export function getBootstrapStatus(db: Database.Database): { needsOwnerSetup: bo
  */
 export function bootstrapFirstOwner(
   db: Database.Database,
-  rawInput: unknown
+  rawInput: unknown,
+  options?: { beforeAudit?: () => void }
 ): OwnerBootstrapResult {
   if (bootstrapInProgress) {
     throw new AuthServiceError(
@@ -85,22 +86,13 @@ export function bootstrapFirstOwner(
     const recoveryCode = generateRecoveryCode()
     const recoveryCodeHash = hashRecoveryCode(recoveryCode)
 
+    // Atomic transaction: Owner row + recovery-code hash + auth.setup.completed audit row
     const ownerRecord = insertFirstOwnerWithRecovery(db, {
       displayName: parsed.data.displayName,
       username: parsed.data.username,
       passwordHash,
-      recoveryCodeHash
-    })
-
-    appendAuditEvent(db, {
-      actorUserId: ownerRecord.id,
-      actorUsername: ownerRecord.username,
-      actorRole: ownerRecord.role,
-      eventType: 'auth.setup.completed',
-      targetType: 'user',
-      targetId: ownerRecord.id,
-      outcome: 'success',
-      details: { recoveryCodeIssued: true }
+      recoveryCodeHash,
+      beforeAudit: options?.beforeAudit
     })
 
     return {
@@ -152,7 +144,9 @@ export function verifyLoginCredentials(
     throw new AuthServiceError('INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR)
   }
 
-  // Enforce active lockout even if correct password is supplied
+  // Enforce active lockout even if correct password is supplied.
+  // If lockout has expired, start a fresh 5-attempt cycle before evaluating this attempt.
+  let effectiveAttempts = user.failedLoginAttempts
   if (user.lockedUntilUtc) {
     const lockUntilMs = Date.parse(user.lockedUntilUtc)
     if (!Number.isNaN(lockUntilMs) && nowMs < lockUntilMs) {
@@ -172,6 +166,9 @@ export function verifyLoginCredentials(
         user.lockedUntilUtc
       )
     }
+    // Lockout window expired -> reset counter and clear lock before new attempt
+    effectiveAttempts = 0
+    recordFailedLoginAttempt(db, user.id, 0, null)
   }
 
   const passwordOk = verifyPassword(parsed.data.password, user.passwordHash)
@@ -192,7 +189,7 @@ export function verifyLoginCredentials(
   }
 
   if (!passwordOk) {
-    const nextAttempts = user.failedLoginAttempts + 1
+    const nextAttempts = effectiveAttempts + 1
     const shouldLock = nextAttempts >= AUTH_POLICY.MAX_FAILED_LOGIN_ATTEMPTS
     const lockedUntilUtc = shouldLock
       ? new Date(nowMs + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000).toISOString()
@@ -308,18 +305,13 @@ export function rotateOwnerRecoveryCode(
   const newRecoveryCode = generateRecoveryCode()
   const newCodeHash = hashRecoveryCode(newRecoveryCode)
 
-  const rotated = rotateRecoveryCodeAtomic(db, owner.id, newCodeHash, options?.beforeCommit)
-
-  appendAuditEvent(db, {
-    actorUserId: owner.id,
-    actorUsername: owner.username,
-    actorRole: owner.role,
-    eventType: 'auth.recovery.regenerated',
-    targetType: 'owner_recovery_codes',
-    targetId: owner.id,
-    outcome: 'success',
-    details: { supersededCount: rotated.supersededCount }
-  })
+  // Atomic transaction: supersede old code(s) + insert new hash + auth.recovery.regenerated audit row
+  const rotated = rotateRecoveryCodeAtomic(
+    db,
+    { id: owner.id, username: owner.username, role: owner.role },
+    newCodeHash,
+    options?.beforeCommit
+  )
 
   return {
     recoveryCode: newRecoveryCode,

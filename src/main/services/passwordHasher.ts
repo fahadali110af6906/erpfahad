@@ -17,8 +17,12 @@ export const SCRYPT_PARAMS = {
 } as const
 
 const ALLOWED_N_VALUES = new Set([16384, 32768, 65536])
-const ALLOWED_R_VALUES = new Set([8, 16])
-const ALLOWED_P_VALUES = new Set([1, 2, 4])
+const ALLOWED_R_VALUES = new Set([8])
+const ALLOWED_P_VALUES = new Set([1])
+const EXACT_SALT_HEX_LEN = SCRYPT_PARAMS.saltBytes * 2 // 16 bytes = 32 hex chars
+const EXACT_DERIVED_HEX_LEN = SCRYPT_PARAMS.keyLen * 2 // 64 bytes = 128 hex chars
+const MAX_STORED_HASH_LEN = 220 // versioned scrypt string is ~180 chars
+const MAX_ALLOWED_MEM_BYTES = 128 * 1024 * 1024 // hard cap to prevent DoS via untrusted params
 const HEX_REGEX = /^[0-9a-f]+$/i
 
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // unambiguous base32 chars
@@ -53,10 +57,15 @@ interface ParsedScryptHash {
 }
 
 function parseScryptHash(storedHash: string): ParsedScryptHash | null {
-  if (typeof storedHash !== 'string') return null
+  if (typeof storedHash !== 'string' || storedHash.length === 0 || storedHash.length > MAX_STORED_HASH_LEN) {
+    return null
+  }
   const parts = storedHash.split('$')
   if (parts.length !== 6 || parts[0] !== 'scrypt') return null
 
+  if (!/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2]) || !/^\d+$/.test(parts[3])) {
+    return null
+  }
   const N = Number(parts[1])
   const r = Number(parts[2])
   const p = Number(parts[3])
@@ -66,12 +75,16 @@ function parseScryptHash(storedHash: string): ParsedScryptHash | null {
   if (!ALLOWED_N_VALUES.has(N) || !ALLOWED_R_VALUES.has(r) || !ALLOWED_P_VALUES.has(p)) {
     return null
   }
+  // Enforce conservative memory ceiling before allocating or invoking scrypt
+  const estimatedMem = 128 * N * r * p
+  if (estimatedMem > MAX_ALLOWED_MEM_BYTES) {
+    return null
+  }
+  // Require exact expected salt (16 bytes) and derived-key (64 bytes) hex lengths
   if (
-    saltHex.length < 32 ||
-    saltHex.length % 2 !== 0 ||
+    saltHex.length !== EXACT_SALT_HEX_LEN ||
     !HEX_REGEX.test(saltHex) ||
-    derivedHex.length < 64 ||
-    derivedHex.length % 2 !== 0 ||
+    derivedHex.length !== EXACT_DERIVED_HEX_LEN ||
     !HEX_REGEX.test(derivedHex)
   ) {
     return null

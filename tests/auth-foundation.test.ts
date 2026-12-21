@@ -515,4 +515,222 @@ describe('Phase 09 Subphase 9.1 — Owner Bootstrap, Triggers & Auth Service', (
       db.close()
     }
   })
+
+  it('Issue A: rolls back Owner and recovery code atomically when bootstrap audit insertion fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      db.exec(`
+        CREATE TRIGGER trg_fail_setup_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.setup.completed'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_AUDIT_FAILURE');
+        END;
+      `)
+
+      expect(() =>
+        bootstrapFirstOwner(db, {
+          displayName: 'Fahad Ali',
+          username: 'owner',
+          password: 'StrongOwnerPassword!2026',
+          confirmPassword: 'StrongOwnerPassword!2026'
+        })
+      ).toThrow(/SIMULATED_AUDIT_FAILURE/)
+
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM users').get()).toEqual({ cnt: 0 })
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM owner_recovery_codes').get()).toEqual({ cnt: 0 })
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.setup.completed'`)
+          .get()
+      ).toEqual({ cnt: 0 })
+
+      // After fault clears, valid bootstrap succeeds cleanly
+      db.exec('DROP TRIGGER trg_fail_setup_audit;')
+      const res = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+      expect(res.owner.username).toBe('owner')
+      expect(
+        db
+          .prepare(`SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.setup.completed'`)
+          .get()
+      ).toEqual({ cnt: 1 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('Issue B: rolls back recovery code rotation atomically when audit insertion fails', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner, recoveryCode: initialCode } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      db.exec(`
+        CREATE TRIGGER trg_fail_rotate_audit
+        BEFORE INSERT ON auth_audit_logs
+        WHEN NEW.event_type = 'auth.recovery.regenerated'
+        BEGIN
+          SELECT RAISE(ABORT, 'SIMULATED_ROTATE_AUDIT_FAILURE');
+        END;
+      `)
+
+      expect(() =>
+        rotateOwnerRecoveryCode(db, {
+          ownerUserId: owner.id,
+          currentPassword: 'StrongOwnerPassword!2026'
+        })
+      ).toThrow(/SIMULATED_ROTATE_AUDIT_FAILURE/)
+
+      // Old code remains valid; no new code; no success audit row
+      expect(verifyOwnerRecoveryCode(db, owner.id, { recoveryCode: initialCode })).toBe(true)
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM owner_recovery_codes').get()).toEqual({ cnt: 1 })
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.recovery.regenerated'`
+          )
+          .get()
+      ).toEqual({ cnt: 0 })
+
+      // After fault clears, rotation succeeds normally
+      db.exec('DROP TRIGGER trg_fail_rotate_audit;')
+      const rotated = rotateOwnerRecoveryCode(db, {
+        ownerUserId: owner.id,
+        currentPassword: 'StrongOwnerPassword!2026'
+      })
+      expect(verifyOwnerRecoveryCode(db, owner.id, { recoveryCode: initialCode })).toBe(false)
+      expect(verifyOwnerRecoveryCode(db, owner.id, { recoveryCode: rotated.recoveryCode })).toBe(true)
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM auth_audit_logs WHERE event_type='auth.recovery.regenerated'`
+          )
+          .get()
+      ).toEqual({ cnt: 1 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('Issue C: resets failed-attempt cycle after 15-minute lockout expires', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      const t0 = Date.parse('2026-12-21T12:00:00.000Z')
+      // 5 failures trigger lockout
+      for (let i = 1; i <= 5; i++) {
+        try {
+          verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!1' }, t0 + i * 1000)
+        } catch (err) {
+          if (i === 5) expect((err as AuthServiceError).code).toBe('ACCOUNT_LOCKED')
+        }
+      }
+
+      // Active lockout blocks even valid password
+      try {
+        verifyLoginCredentials(
+          db,
+          { username: 'owner', password: 'StrongOwnerPassword!2026' },
+          t0 + 60_000
+        )
+        expect.fail('Active lockout must block login')
+      } catch (err) {
+        expect((err as AuthServiceError).code).toBe('ACCOUNT_LOCKED')
+      }
+
+      // After 15 minutes expire, wrong password counts as attempt 1 of a fresh cycle
+      const afterExpiry = t0 + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000 + 10_000
+      try {
+        verifyLoginCredentials(db, { username: 'owner', password: 'WrongPassword!2' }, afterExpiry)
+        expect.fail('Should reject wrong password')
+      } catch (err) {
+        expect((err as AuthServiceError).code).toBe('INVALID_CREDENTIALS')
+      }
+      expect(findUserById(db, owner.id)?.failedLoginAttempts).toBe(1)
+      expect(findUserById(db, owner.id)?.lockedUntilUtc).toBeNull()
+
+      // 3 further wrong attempts (2, 3, 4) do not lock prematurely
+      for (let i = 2; i <= 4; i++) {
+        try {
+          verifyLoginCredentials(
+            db,
+            { username: 'owner', password: 'WrongPassword!2' },
+            afterExpiry + i * 1000
+          )
+          expect.fail('Should reject wrong password')
+        } catch (err) {
+          expect((err as AuthServiceError).code).toBe('INVALID_CREDENTIALS')
+        }
+      }
+      expect(findUserById(db, owner.id)?.failedLoginAttempts).toBe(4)
+
+      // 5th new-cycle failure triggers a new 15-minute lockout
+      try {
+        verifyLoginCredentials(
+          db,
+          { username: 'owner', password: 'WrongPassword!2' },
+          afterExpiry + 5000
+        )
+        expect.fail('5th new-cycle failure must lock')
+      } catch (err) {
+        expect((err as AuthServiceError).code).toBe('ACCOUNT_LOCKED')
+      }
+
+      // Successful login after 2nd expiry resets counter
+      const afterSecondExpiry =
+        afterExpiry + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000 + 15_000
+      verifyLoginCredentials(
+        db,
+        { username: 'owner', password: 'StrongOwnerPassword!2026' },
+        afterSecondExpiry
+      )
+      expect(findUserById(db, owner.id)?.failedLoginAttempts).toBe(0)
+      expect(findUserById(db, owner.id)?.lockedUntilUtc).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('rejects oversized, wrong-length salt/key, and excessive-parameter stored hashes', () => {
+    const validSalt32 = 'a'.repeat(32)
+    const validKey128 = 'b'.repeat(128)
+    // Oversized string
+    expect(verifyPassword('SomePassword!123', 'scrypt$32768$8$1$' + 'a'.repeat(300) + '$' + validKey128)).toBe(false)
+    // Wrong salt length (not 32 hex chars)
+    expect(verifyPassword('SomePassword!123', 'scrypt$32768$8$1$' + 'a'.repeat(34) + '$' + validKey128)).toBe(false)
+    expect(verifyPassword('SomePassword!123', 'scrypt$32768$8$1$' + 'a'.repeat(30) + '$' + validKey128)).toBe(false)
+    // Wrong derived-key length (not 128 hex chars)
+    expect(verifyPassword('SomePassword!123', 'scrypt$32768$8$1$' + validSalt32 + '$' + 'b'.repeat(64))).toBe(false)
+    expect(verifyPassword('SomePassword!123', 'scrypt$32768$8$1$' + validSalt32 + '$' + 'b'.repeat(130))).toBe(false)
+    // Unsupported excessive r / p parameters
+    expect(verifyPassword('SomePassword!123', 'scrypt$65536$16$4$' + validSalt32 + '$' + validKey128)).toBe(false)
+    expect(verifyPassword('SomePassword!123', 'scrypt$131072$8$1$' + validSalt32 + '$' + validKey128)).toBe(false)
+    // Compatible older N=16384 format still verifies
+    const { scryptSync } = require('crypto') as typeof import('crypto')
+    const legacySalt = Buffer.from(validSalt32, 'hex')
+    const legacyDerived = scryptSync('LegacyPass!2025', legacySalt, 64, {
+      N: 16384,
+      r: 8,
+      p: 1,
+      maxmem: 64 * 1024 * 1024
+    })
+    const legacyHash = `scrypt$16384$8$1$${validSalt32}$${legacyDerived.toString('hex')}`
+    expect(verifyPassword('LegacyPass!2025', legacyHash)).toBe(true)
+    expect(verifyPassword('WrongLegacy!2025', legacyHash)).toBe(false)
+  })
 })

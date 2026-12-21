@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'crypto'
 import type { AuthRole, PublicUserDto, SecuritySettingsDto } from '../../shared/auth'
+import { appendAuditEvent } from './auditRepository'
 
 /**
  * Internal-only row representation containing secret hashes.
@@ -123,6 +124,7 @@ export function insertFirstOwnerWithRecovery(
     username: string
     passwordHash: string
     recoveryCodeHash: string
+    beforeAudit?: () => void
   }
 ): UserAuthRecord {
   const tx = db.transaction(() => {
@@ -149,6 +151,19 @@ export function insertFirstOwnerWithRecovery(
          id, owner_user_id, code_hash, created_at, used_at, superseded_at
        ) VALUES (?, ?, ?, ?, NULL, NULL)`
     ).run(randomUUID(), userId, params.recoveryCodeHash, now)
+
+    params.beforeAudit?.()
+
+    appendAuditEvent(db, {
+      actorUserId: userId,
+      actorUsername: params.username,
+      actorRole: 'owner',
+      eventType: 'auth.setup.completed',
+      targetType: 'user',
+      targetId: userId,
+      outcome: 'success',
+      details: { recoveryCodeIssued: true }
+    })
 
     const created = findUserById(db, userId)
     if (!created) throw new Error('Failed to load newly created Owner account.')
@@ -306,11 +321,12 @@ export function listActiveRecoveryCodes(
 }
 
 /**
- * Atomically marks all existing unused recovery codes superseded and inserts the new hashed code.
+ * Atomically marks all existing unused recovery codes superseded, inserts the new hashed code,
+ * and appends the `auth.recovery.regenerated` audit record in ONE SQLite transaction.
  */
 export function rotateRecoveryCodeAtomic(
   db: Database.Database,
-  ownerUserId: string,
+  owner: { id: string; username: string; role: AuthRole },
   newCodeHash: string,
   beforeCommit?: () => void
 ): { supersededCount: number; rotatedAt: string } {
@@ -322,15 +338,26 @@ export function rotateRecoveryCodeAtomic(
          SET superseded_at = ?
          WHERE owner_user_id = ? AND used_at IS NULL AND superseded_at IS NULL`
       )
-      .run(now, ownerUserId)
+      .run(now, owner.id)
 
     db.prepare(
       `INSERT INTO owner_recovery_codes (
          id, owner_user_id, code_hash, created_at, used_at, superseded_at
        ) VALUES (?, ?, ?, ?, NULL, NULL)`
-    ).run(randomUUID(), ownerUserId, newCodeHash, now)
+    ).run(randomUUID(), owner.id, newCodeHash, now)
 
     beforeCommit?.()
+
+    appendAuditEvent(db, {
+      actorUserId: owner.id,
+      actorUsername: owner.username,
+      actorRole: owner.role,
+      eventType: 'auth.recovery.regenerated',
+      targetType: 'owner_recovery_codes',
+      targetId: owner.id,
+      outcome: 'success',
+      details: { supersededCount: upd.changes }
+    })
 
     return {
       supersededCount: upd.changes,
