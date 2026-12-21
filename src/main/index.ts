@@ -108,7 +108,7 @@ import {
   updateUserDisplayName,
   verifyLoginCredentials
 } from './services/authService'
-import { queryAuditEvents } from './database/auditRepository'
+import { listAuditEvents } from './services/auditService'
 import {
   AuthServiceError,
   UnlockSessionInputSchema,
@@ -426,7 +426,7 @@ function registerIpcHandlers(): void {
       requireOwner('View Audit Trail')
       return {
         ok: true,
-        data: queryAuditEvents(getDatabase(), (rawFilter ?? {}) as Partial<AuditQueryFilter>)
+        data: listAuditEvents(getDatabase(), (rawFilter ?? {}) as Partial<AuditQueryFilter>)
       }
     } catch (err) {
       return formatError(err)

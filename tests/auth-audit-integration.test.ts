@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { runMigrations } from '../src/main/database/db'
 import { appendAuditEvent, queryAuditEvents } from '../src/main/database/auditRepository'
+import { listAuditEvents } from '../src/main/services/auditService'
 import {
   attachSessionDatabase,
   AuthorizationError,
@@ -201,6 +202,73 @@ describe('Phase 09.4 — End-to-End Audit Trail & Full Auth Integration', () => 
       expect(() => queryAuditEvents(db, { page: 0 })).toThrow()
       expect(() => queryAuditEvents(db, { pageSize: 999 })).toThrow()
       expect(() => queryAuditEvents(db, { dateFrom: 'not-a-date' })).toThrow()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('enforces Owner-only authorization at the listAuditEvents service boundary', () => {
+    const db = makeDb()
+    attachSessionDatabase(() => db)
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+      const salesman = createSalesmanAccount(db, owner.id, {
+        displayName: 'Bilal Sales',
+        username: 'bilal.sales',
+        temporaryPassword: 'TempPassword!2026',
+        confirmPassword: 'TempPassword!2026'
+      })
+      changeOwnPassword(db, salesman.id, {
+        currentPassword: 'TempPassword!2026',
+        newPassword: 'BilalNewPassword!2026',
+        confirmPassword: 'BilalNewPassword!2026'
+      })
+
+      // 1. Unauthenticated rejected
+      clearSessionForTesting()
+      try {
+        listAuditEvents(db, { page: 1, pageSize: 50 })
+        expect.fail('Unauthenticated user must not read audit events')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('UNAUTHENTICATED')
+      }
+
+      // 2. Salesman rejected
+      startAuthenticatedSession(db, { ...salesman, mustChangePassword: false })
+      try {
+        listAuditEvents(db, { page: 1, pageSize: 50 })
+        expect.fail('Salesman must not read audit events')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('FORBIDDEN')
+      }
+
+      // 3. Locked Owner session rejected
+      startAuthenticatedSession(db, owner)
+      lockSession(db, 'manual_lock')
+      try {
+        listAuditEvents(db, { page: 1, pageSize: 50 })
+        expect.fail('Locked session must not read audit events')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('SESSION_LOCKED')
+      }
+
+      // 4. Unlocked Owner succeeds
+      markSessionUnlocked(db)
+      const res = listAuditEvents(db, { page: 1, pageSize: 50 })
+      expect(res.total).toBeGreaterThanOrEqual(3)
+
+      // 5. Malformed inputs rejected safely even for Owner
+      expect(() => listAuditEvents(db, { page: 0 })).toThrow()
+      expect(() => listAuditEvents(db, { pageSize: 999 })).toThrow()
+      expect(() => listAuditEvents(db, { dateFrom: 'invalid' })).toThrow()
     } finally {
       db.close()
     }
