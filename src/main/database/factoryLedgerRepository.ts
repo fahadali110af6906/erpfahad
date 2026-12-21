@@ -2717,28 +2717,42 @@ export function reconcileFactoryLedger(
       : db.prepare('SELECT id, name FROM factories ORDER BY id ASC').all()
   ) as Array<{ id: number; name: string }>
 
-  // 1. Every confirmed inward batch has exactly 1 link & exact recomputed amount
+  const pushErr = (
+    issue: Omit<LedgerReconciliationIssue, 'severity'>
+  ): void => {
+    issues.push({ severity: 'error', ...issue })
+  }
+
+  // A1. Every confirmed inward batch has exactly 1 link, exact ledger entry & recomputed amount
   const batches = db
     .prepare(
       factoryId
-        ? "SELECT id, batch_no, factory_id, purchase_id FROM inward_batches WHERE status = 'confirmed' AND factory_id = ?"
-        : "SELECT id, batch_no, factory_id, purchase_id FROM inward_batches WHERE status = 'confirmed'"
+        ? "SELECT id, batch_no, factory_id, purchase_id, location_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed' AND factory_id = ?"
+        : "SELECT id, batch_no, factory_id, purchase_id, location_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed'"
     )
     .all(...(factoryId ? [factoryId] : [])) as Array<{
     id: number
     batch_no: string
     factory_id: number
     purchase_id: number
+    location_id: number
+    total_received_pairs: number
   }>
 
   for (const b of batches) {
     const link = db
       .prepare('SELECT * FROM factory_inward_ledger_links WHERE inward_batch_id = ?')
       .get(b.id) as
-      | { ledger_entry_id: number; computed_amount_paisa: number; factory_id: number; purchase_id: number }
+      | {
+          id: number
+          ledger_entry_id: number
+          computed_amount_paisa: number
+          factory_id: number
+          purchase_id: number
+        }
       | undefined
     if (!link) {
-      issues.push({
+      pushErr({
         code: 'MISSING_INWARD_LINK',
         message: `Confirmed inward batch "${b.batch_no}" has no factory ledger link.`,
         factoryId: b.factory_id,
@@ -2747,10 +2761,47 @@ export function reconcileFactoryLedger(
       })
       continue
     }
+
+    const le = db
+      .prepare('SELECT * FROM factory_ledger_entries WHERE id = ?')
+      .get(link.ledger_entry_id) as
+      | {
+          id: number
+          factory_id: number
+          purchase_id: number | null
+          entry_type: string
+          bucket: string
+          direction: string
+          amount_paisa: number
+          source_type: string
+          source_id: number
+        }
+      | undefined
+    if (
+      !le ||
+      le.factory_id !== b.factory_id ||
+      le.purchase_id !== b.purchase_id ||
+      le.entry_type !== 'inward_payable' ||
+      le.bucket !== 'payable' ||
+      le.direction !== 'credit' ||
+      le.source_type !== 'inward_batch' ||
+      le.source_id !== b.id ||
+      le.amount_paisa !== link.computed_amount_paisa
+    ) {
+      pushErr({
+        code: 'INWARD_LINK_LEDGER_MISMATCH',
+        message: `Inward batch "${b.batch_no}" link does not match its factory ledger entry #${link.ledger_entry_id}.`,
+        factoryId: b.factory_id,
+        purchaseId: b.purchase_id,
+        inwardBatchId: b.id,
+        ledgerEntryId: link.ledger_entry_id
+      })
+    }
+
     try {
       const recomputed = computeVerifiedInwardAmountPaisa(db, b.id)
       if (recomputed.totalAmountPaisa !== link.computed_amount_paisa) {
-        issues.push({
+        pushErr({
           code: 'INWARD_AMOUNT_MISMATCH',
           message: `Inward batch "${b.batch_no}" link (${link.computed_amount_paisa}) != recomputed (${recomputed.totalAmountPaisa}).`,
           factoryId: b.factory_id,
@@ -2759,7 +2810,7 @@ export function reconcileFactoryLedger(
         })
       }
     } catch (err) {
-      issues.push({
+      pushErr({
         code: 'INWARD_VERIFY_FAILED',
         message: err instanceof Error ? err.message : String(err),
         factoryId: b.factory_id,
@@ -2768,18 +2819,347 @@ export function reconcileFactoryLedger(
     }
   }
 
-  // 2. Payment allocation completeness (posted & reversed)
+  // A2. Every inward batch reversal has exact grouped (design, color, location, size) stock reversal
+  const inwardReversals = db
+    .prepare(
+      factoryId
+        ? 'SELECT * FROM factory_inward_batch_reversals WHERE factory_id = ?'
+        : 'SELECT * FROM factory_inward_batch_reversals'
+    )
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    reversal_no: string
+    inward_batch_id: number
+    inward_link_id: number
+    purchase_id: number
+    factory_id: number
+    location_id: number
+    reversal_stock_tx_id: number
+    reversal_ledger_entry_id: number
+    reversed_pairs: number
+    reversed_amount_paisa: number
+  }>
+
+  for (const rev of inwardReversals) {
+    const origAgg = db
+      .prepare(
+        `SELECT bl.design_id, bl.color_id, bsq.size, SUM(bsq.received_pairs) AS qty
+         FROM inward_batch_lines bl
+         INNER JOIN inward_batch_size_quantities bsq ON bsq.batch_line_id = bl.id
+         WHERE bl.batch_id = ?
+         GROUP BY bl.design_id, bl.color_id, bsq.size
+         HAVING SUM(bsq.received_pairs) > 0`
+      )
+      .all(rev.inward_batch_id) as Array<{
+      design_id: number
+      color_id: number
+      size: number
+      qty: number
+    }>
+
+    const revLines = db
+      .prepare(
+        `SELECT design_id, color_id, location_id, size, delta_pairs
+         FROM stock_transaction_lines WHERE transaction_id = ?`
+      )
+      .all(rev.reversal_stock_tx_id) as Array<{
+      design_id: number
+      color_id: number
+      location_id: number
+      size: number
+      delta_pairs: number
+    }>
+
+    const revMap = new Map<string, number>()
+    let revDup = false
+    for (const rl of revLines) {
+      const key = `${rl.design_id}:${rl.color_id}:${rl.location_id}:${rl.size}`
+      if (revMap.has(key)) revDup = true
+      revMap.set(key, (revMap.get(key) ?? 0) + rl.delta_pairs)
+    }
+
+    let stockMismatch = revDup || revLines.length !== origAgg.length
+    if (!stockMismatch) {
+      for (const oa of origAgg) {
+        const key = `${oa.design_id}:${oa.color_id}:${rev.location_id}:${oa.size}`
+        if (revMap.get(key) !== -oa.qty) {
+          stockMismatch = true
+          break
+        }
+      }
+    }
+    if (stockMismatch) {
+      pushErr({
+        code: 'INWARD_REVERSAL_STOCK_MISMATCH',
+        message: `Inward reversal "${rev.reversal_no}" stock lines do not match grouped (design, color, location, size) quantities 1:1.`,
+        factoryId: rev.factory_id,
+        purchaseId: rev.purchase_id,
+        inwardBatchId: rev.inward_batch_id
+      })
+    }
+
+    const revLe = db
+      .prepare('SELECT * FROM factory_ledger_entries WHERE id = ?')
+      .get(rev.reversal_ledger_entry_id) as
+      | { entry_type: string; bucket: string; direction: string; amount_paisa: number; reversal_of_entry_id: number | null }
+      | undefined
+    const origLink = db
+      .prepare('SELECT ledger_entry_id, computed_amount_paisa FROM factory_inward_ledger_links WHERE id = ?')
+      .get(rev.inward_link_id) as { ledger_entry_id: number; computed_amount_paisa: number } | undefined
+    if (
+      !revLe ||
+      !origLink ||
+      revLe.entry_type !== 'reversal' ||
+      revLe.bucket !== 'payable' ||
+      revLe.direction !== 'debit' ||
+      revLe.reversal_of_entry_id !== origLink.ledger_entry_id ||
+      revLe.amount_paisa !== origLink.computed_amount_paisa
+    ) {
+      pushErr({
+        code: 'INWARD_REVERSAL_LEDGER_MISMATCH',
+        message: `Inward reversal "${rev.reversal_no}" ledger entry does not mirror original inward payable.`,
+        factoryId: rev.factory_id,
+        purchaseId: rev.purchase_id,
+        inwardBatchId: rev.inward_batch_id,
+        ledgerEntryId: rev.reversal_ledger_entry_id
+      })
+    }
+  }
+
+  // B. Purchase received quantities & status vs confirmed non-reversed inward batches
+  const purchasesToCheck = db
+    .prepare(
+      factoryId
+        ? "SELECT id, purchase_no, factory_id, total_ordered_pairs, total_received_pairs, status FROM purchases WHERE factory_id = ? AND status != 'draft'"
+        : "SELECT id, purchase_no, factory_id, total_ordered_pairs, total_received_pairs, status FROM purchases WHERE status != 'draft'"
+    )
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    purchase_no: string
+    factory_id: number
+    total_ordered_pairs: number
+    total_received_pairs: number
+    status: string
+  }>
+
+  for (const po of purchasesToCheck) {
+    const lines = db
+      .prepare('SELECT id, received_pairs FROM purchase_lines WHERE purchase_id = ?')
+      .all(po.id) as Array<{ id: number; received_pairs: number }>
+
+    let expectedTotalReceived = 0
+    for (const pl of lines) {
+      const szRows = db
+        .prepare('SELECT size, ordered_pairs, received_pairs FROM purchase_line_size_quantities WHERE purchase_line_id = ?')
+        .all(pl.id) as Array<{ size: number; ordered_pairs: number; received_pairs: number }>
+      let expectedLineReceived = 0
+      for (const sz of szRows) {
+        const expSz = (
+          db
+            .prepare(
+              `SELECT COALESCE(SUM(bsq.received_pairs), 0) AS qty
+               FROM inward_batch_lines bl
+               INNER JOIN inward_batches b ON b.id = bl.batch_id
+               INNER JOIN inward_batch_size_quantities bsq ON bsq.batch_line_id = bl.id
+               WHERE bl.purchase_line_id = ? AND bsq.size = ?
+                 AND b.status = 'confirmed'
+                 AND NOT EXISTS (SELECT 1 FROM factory_inward_batch_reversals r WHERE r.inward_batch_id = b.id)`
+            )
+            .get(pl.id, sz.size) as { qty: number }
+        ).qty
+        if (sz.received_pairs !== expSz) {
+          pushErr({
+            code: 'PURCHASE_SIZE_RECEIVED_MISMATCH',
+            message: `Purchase "${po.purchase_no}" line #${pl.id} size ${sz.size}: stored received=${sz.received_pairs}, expected from active inward batches=${expSz}.`,
+            factoryId: po.factory_id,
+            purchaseId: po.id
+          })
+        }
+        expectedLineReceived += expSz
+      }
+      if (pl.received_pairs !== expectedLineReceived) {
+        pushErr({
+          code: 'PURCHASE_LINE_RECEIVED_MISMATCH',
+          message: `Purchase "${po.purchase_no}" line #${pl.id}: stored received=${pl.received_pairs}, expected=${expectedLineReceived}.`,
+          factoryId: po.factory_id,
+          purchaseId: po.id
+        })
+      }
+      expectedTotalReceived += expectedLineReceived
+    }
+
+    if (po.total_received_pairs !== expectedTotalReceived) {
+      pushErr({
+        code: 'PURCHASE_TOTAL_RECEIVED_MISMATCH',
+        message: `Purchase "${po.purchase_no}": stored total_received=${po.total_received_pairs}, expected=${expectedTotalReceived}.`,
+        factoryId: po.factory_id,
+        purchaseId: po.id
+      })
+    }
+    const expectedStatus =
+      expectedTotalReceived === 0
+        ? 'confirmed'
+        : expectedTotalReceived < po.total_ordered_pairs
+          ? 'partially_received'
+          : 'fully_received'
+    if (po.status !== expectedStatus) {
+      pushErr({
+        code: 'PURCHASE_STATUS_MISMATCH',
+        message: `Purchase "${po.purchase_no}": status="${po.status}", expected="${expectedStatus}" for ${expectedTotalReceived}/${po.total_ordered_pairs} pairs.`,
+        factoryId: po.factory_id,
+        purchaseId: po.id
+      })
+    }
+  }
+
+  // C. Opening balance chains
+  const obs = db
+    .prepare(
+      factoryId
+        ? 'SELECT * FROM factory_opening_balances WHERE factory_id = ?'
+        : 'SELECT * FROM factory_opening_balances'
+    )
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    factory_id: number
+    opening_payable_paisa: number
+    opening_advance_paisa: number
+    status: 'active' | 'reversed'
+    supersedes_opening_id: number | null
+    payable_ledger_entry_id: number | null
+    advance_ledger_entry_id: number | null
+  }>
+
+  for (const ob of obs) {
+    if (ob.supersedes_opening_id) {
+      const prev = db
+        .prepare('SELECT factory_id, status FROM factory_opening_balances WHERE id = ?')
+        .get(ob.supersedes_opening_id) as { factory_id: number; status: string } | undefined
+      if (!prev || prev.factory_id !== ob.factory_id || prev.status !== 'reversed') {
+        pushErr({
+          code: 'INVALID_OPENING_CHAIN',
+          message: `Opening balance OB-${ob.id} supersedes invalid or non-reversed OB-${ob.supersedes_opening_id}.`,
+          factoryId: ob.factory_id,
+          openingBalanceId: ob.id
+        })
+      }
+    }
+    if (ob.status === 'reversed') {
+      if (ob.payable_ledger_entry_id) {
+        const rev = db
+          .prepare('SELECT id FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
+          .get(ob.payable_ledger_entry_id)
+        if (!rev) {
+          pushErr({
+            code: 'OPENING_PAYABLE_NOT_REVERSED',
+            message: `Reversed OB-${ob.id} is missing payable ledger reversal entry.`,
+            factoryId: ob.factory_id,
+            openingBalanceId: ob.id
+          })
+        }
+      }
+      if (ob.advance_ledger_entry_id) {
+        const rev = db
+          .prepare('SELECT id FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
+          .get(ob.advance_ledger_entry_id)
+        if (!rev) {
+          pushErr({
+            code: 'OPENING_ADVANCE_NOT_REVERSED',
+            message: `Reversed OB-${ob.id} is missing advance ledger reversal entry.`,
+            factoryId: ob.factory_id,
+            openingBalanceId: ob.id
+          })
+        }
+      }
+    }
+  }
+
+  // D. Advance adjustments & source allocations
+  const adjs = db
+    .prepare(
+      factoryId
+        ? 'SELECT * FROM factory_advance_adjustments WHERE factory_id = ?'
+        : 'SELECT * FROM factory_advance_adjustments'
+    )
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    adjustment_no: string
+    factory_id: number
+    amount_paisa: number
+    status: 'posted' | 'reversed'
+    payable_ledger_entry_id: number
+    advance_ledger_entry_id: number
+    reversal_payable_entry_id: number | null
+    reversal_advance_entry_id: number | null
+  }>
+
+  for (const adj of adjs) {
+    const allocs = db
+      .prepare('SELECT * FROM factory_advance_allocations WHERE adjustment_id = ?')
+      .all(adj.id) as Array<{
+      id: number
+      factory_id: number
+      source_ledger_entry_id: number
+      amount_paisa: number
+      entry_kind: 'consume' | 'reversal'
+      reversal_of_alloc_id: number | null
+      reversal_ledger_entry_id: number | null
+    }>
+    const consumes = allocs.filter((a) => a.entry_kind === 'consume')
+    const reversals = allocs.filter((a) => a.entry_kind === 'reversal')
+    const cSum = consumes.reduce((s, a) => s + a.amount_paisa, 0)
+    const rSum = reversals.reduce((s, a) => s + a.amount_paisa, 0)
+
+    if (cSum !== adj.amount_paisa) {
+      pushErr({
+        code: 'ADV_ADJ_CONSUME_SUM_MISMATCH',
+        message: `Advance adjustment "${adj.adjustment_no}" consume allocations (${cSum}) != amount (${adj.amount_paisa}).`,
+        factoryId: adj.factory_id,
+        adjustmentId: adj.id
+      })
+    }
+    if (adj.status === 'reversed') {
+      if (rSum !== cSum || reversals.length !== consumes.length) {
+        pushErr({
+          code: 'ADV_ADJ_REVERSAL_INCOMPLETE',
+          message: `Reversed advance adjustment "${adj.adjustment_no}" has incomplete reversal allocations (${rSum}/${cSum}).`,
+          factoryId: adj.factory_id,
+          adjustmentId: adj.id
+        })
+      }
+      for (const c of consumes) {
+        const mirror = reversals.find(
+          (r) =>
+            r.reversal_of_alloc_id === c.id &&
+            r.source_ledger_entry_id === c.source_ledger_entry_id &&
+            r.amount_paisa === c.amount_paisa &&
+            r.reversal_ledger_entry_id === adj.reversal_advance_entry_id
+        )
+        if (!mirror) {
+          pushErr({
+            code: 'MISSING_ADV_ALLOC_MIRROR',
+            message: `Reversed adjustment "${adj.adjustment_no}" consume #${c.id} lacks exact mirrored reversal.`,
+            factoryId: adj.factory_id,
+            adjustmentId: adj.id
+          })
+        }
+      }
+    }
+  }
+
+  // E. Payments, allocations & cheque lifecycle events
   const payments = db
     .prepare(
       factoryId
-        ? 'SELECT id, payment_no, factory_id, payment_kind, amount_paisa, status, ledger_entry_id, reversal_ledger_entry_id FROM factory_payments WHERE factory_id = ?'
-        : 'SELECT id, payment_no, factory_id, payment_kind, amount_paisa, status, ledger_entry_id, reversal_ledger_entry_id FROM factory_payments'
+        ? 'SELECT id, payment_no, factory_id, payment_kind, method, amount_paisa, status, ledger_entry_id, reversal_ledger_entry_id FROM factory_payments WHERE factory_id = ?'
+        : 'SELECT id, payment_no, factory_id, payment_kind, method, amount_paisa, status, ledger_entry_id, reversal_ledger_entry_id FROM factory_payments'
     )
     .all(...(factoryId ? [factoryId] : [])) as Array<{
     id: number
     payment_no: string
     factory_id: number
     payment_kind: 'payable_settlement' | 'advance'
+    method: string
     amount_paisa: number
     status: string
     ledger_entry_id: number | null
@@ -2788,7 +3168,7 @@ export function reconcileFactoryLedger(
 
   for (const p of payments) {
     if (['draft', 'pending_clearance', 'bounced', 'cancelled'].includes(p.status) && p.ledger_entry_id !== null) {
-      issues.push({
+      pushErr({
         code: 'UNPOSTED_PAYMENT_HAS_LEDGER',
         message: `Payment "${p.payment_no}" (${p.status}) must not have a ledger entry.`,
         factoryId: p.factory_id,
@@ -2804,7 +3184,7 @@ export function reconcileFactoryLedger(
       const revSum = reversed.reduce((s, a) => s + a.amountPaisa, 0)
 
       if (draftCnt > 0) {
-        issues.push({
+        pushErr({
           code: 'POSTED_PAYMENT_HAS_DRAFT_ALLOC',
           message: `Payment "${p.payment_no}" (${p.status}) still has ${draftCnt} draft allocation(s).`,
           factoryId: p.factory_id,
@@ -2812,7 +3192,7 @@ export function reconcileFactoryLedger(
         })
       }
       if (postedSum !== p.amount_paisa) {
-        issues.push({
+        pushErr({
           code: 'PAYMENT_ALLOC_SUM_MISMATCH',
           message: `Payment "${p.payment_no}" posted allocations (${postedSum}) != payment amount (${p.amount_paisa}).`,
           factoryId: p.factory_id,
@@ -2821,7 +3201,7 @@ export function reconcileFactoryLedger(
       }
       if (p.status === 'reversed') {
         if (revSum !== p.amount_paisa || reversed.length !== posted.length) {
-          issues.push({
+          pushErr({
             code: 'REVERSED_PAYMENT_ALLOC_INCOMPLETE',
             message: `Reversed payment "${p.payment_no}" has incomplete reversal allocations (${revSum}/${p.amount_paisa}).`,
             factoryId: p.factory_id,
@@ -2839,7 +3219,7 @@ export function reconcileFactoryLedger(
               r.reversalLedgerEntryId === p.reversal_ledger_entry_id
           )
           if (!mirror) {
-            issues.push({
+            pushErr({
               code: 'MISSING_MIRRORED_ALLOC_REVERSAL',
               message: `Reversed payment "${p.payment_no}" allocation #${orig.id} has no matching reversal row.`,
               factoryId: p.factory_id,
@@ -2849,42 +3229,175 @@ export function reconcileFactoryLedger(
         }
       }
     }
+    if (p.method === 'cheque' && p.status !== 'draft') {
+      const chq = hydrateChequeForPayment(db, p.id)
+      if (!chq) {
+        if (p.status !== 'cancelled') {
+          pushErr({
+            code: 'MISSING_CHEQUE_RECORD',
+            message: `Cheque payment "${p.payment_no}" (${p.status}) has no factory_cheques record.`,
+            factoryId: p.factory_id,
+            paymentId: p.id
+          })
+        }
+      } else {
+        if (p.status === 'pending_clearance' && chq.status !== 'issued_pending') {
+          pushErr({
+            code: 'CHEQUE_PAYMENT_STATUS_MISMATCH',
+            message: `Cheque #${chq.chequeNo} status "${chq.status}" mismatches payment "${p.status}".`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if ((p.status === 'posted' || p.status === 'reversed') && chq.status !== 'cleared') {
+          pushErr({
+            code: 'CHEQUE_CLEARANCE_MISMATCH',
+            message: `Payment "${p.payment_no}" is "${p.status}" but cheque #${chq.chequeNo} is "${chq.status}".`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (p.status === 'reversed' && !chq.events.some((e) => e.toStatus === 'reversed')) {
+          pushErr({
+            code: 'MISSING_CHEQUE_REVERSAL_EVENT',
+            message: `Reversed cheque payment "${p.payment_no}" lacks a 'reversed' cheque event.`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        for (let i = 0; i < chq.events.length; i++) {
+          const ev = chq.events[i]
+          if (i === 0 && (ev.fromStatus !== null || ev.toStatus !== 'issued_pending')) {
+            pushErr({
+              code: 'INVALID_CHEQUE_INITIAL_EVENT',
+              message: `Cheque #${chq.chequeNo} has invalid initial event (${ev.fromStatus} -> ${ev.toStatus}).`,
+              factoryId: p.factory_id,
+              chequeId: chq.id
+            })
+          } else if (i > 0 && ev.fromStatus !== chq.events[i - 1].toStatus) {
+            pushErr({
+              code: 'CHEQUE_EVENT_SEQUENCE_BROKEN',
+              message: `Cheque #${chq.chequeNo} event chain broken at event #${ev.id}.`,
+              factoryId: p.factory_id,
+              chequeId: chq.id
+            })
+          }
+        }
+      }
+    }
   }
 
-  // 3. Forward-referenced orphan ledger entry check
-  const orphanOb = db
+  // F1. Deductions
+  const deds = db
     .prepare(
-      `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
-       WHERE e.source_type = 'opening_balance'
-         AND NOT EXISTS (SELECT 1 FROM factory_opening_balances ob WHERE ob.id = e.source_id)`
+      factoryId
+        ? 'SELECT * FROM factory_deductions WHERE factory_id = ?'
+        : 'SELECT * FROM factory_deductions'
     )
-    .all() as Array<{ id: number; entry_no: string; factory_id: number }>
-  for (const o of orphanOb) {
-    issues.push({
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    deduction_no: string
+    factory_id: number
+    target_purchase_id: number | null
+    amount_paisa: number
+    status: string
+    ledger_entry_id: number | null
+    reversal_ledger_entry_id: number | null
+  }>
+
+  for (const d of deds) {
+    if ((d.status === 'draft' || d.status === 'cancelled') && d.ledger_entry_id !== null) {
+      pushErr({
+        code: 'UNPOSTED_DEDUCTION_HAS_LEDGER',
+        message: `Deduction "${d.deduction_no}" (${d.status}) must not have a ledger entry.`,
+        factoryId: d.factory_id,
+        deductionId: d.id
+      })
+    }
+    if ((d.status === 'posted' || d.status === 'reversed') && d.ledger_entry_id !== null) {
+      const le = db
+        .prepare('SELECT factory_id, purchase_id, entry_type, bucket, direction, amount_paisa FROM factory_ledger_entries WHERE id = ?')
+        .get(d.ledger_entry_id) as
+        | { factory_id: number; purchase_id: number | null; entry_type: string; bucket: string; direction: string; amount_paisa: number }
+        | undefined
+      if (
+        !le ||
+        le.factory_id !== d.factory_id ||
+        le.purchase_id !== d.target_purchase_id ||
+        le.entry_type !== 'deduction' ||
+        le.bucket !== 'payable' ||
+        le.direction !== 'debit' ||
+        le.amount_paisa !== d.amount_paisa
+      ) {
+        pushErr({
+          code: 'DEDUCTION_LEDGER_MISMATCH',
+          message: `Deduction "${d.deduction_no}" does not match its ledger entry #${d.ledger_entry_id}.`,
+          factoryId: d.factory_id,
+          deductionId: d.id
+        })
+      }
+    }
+  }
+
+  // F2. Orphan ledger entry checks across ALL 6 source_types
+  const orphanChecks: Array<{ sourceType: string; sql: string; code: string }> = [
+    {
+      sourceType: 'opening_balance',
       code: 'ORPHAN_OPENING_LEDGER',
-      message: `Orphan opening_balance ledger entry ${o.entry_no}.`,
-      factoryId: o.factory_id,
-      ledgerEntryId: o.id
-    })
-  }
-
-  const orphanAdj = db
-    .prepare(
-      `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
-       WHERE e.source_type = 'advance_adjustment'
-         AND NOT EXISTS (SELECT 1 FROM factory_advance_adjustments a WHERE a.id = e.source_id)`
-    )
-    .all() as Array<{ id: number; entry_no: string; factory_id: number }>
-  for (const o of orphanAdj) {
-    issues.push({
+      sql: `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
+            WHERE e.source_type = 'opening_balance'
+              AND NOT EXISTS (SELECT 1 FROM factory_opening_balances ob WHERE ob.id = e.source_id)`
+    },
+    {
+      sourceType: 'advance_adjustment',
       code: 'ORPHAN_ADJUSTMENT_LEDGER',
-      message: `Orphan advance_adjustment ledger entry ${o.entry_no}.`,
-      factoryId: o.factory_id,
-      ledgerEntryId: o.id
-    })
+      sql: `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
+            WHERE e.source_type = 'advance_adjustment'
+              AND NOT EXISTS (SELECT 1 FROM factory_advance_adjustments a WHERE a.id = e.source_id)`
+    },
+    {
+      sourceType: 'inward_batch',
+      code: 'ORPHAN_INWARD_LEDGER',
+      sql: `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
+            WHERE e.source_type = 'inward_batch'
+              AND NOT EXISTS (SELECT 1 FROM inward_batches b WHERE b.id = e.source_id)`
+    },
+    {
+      sourceType: 'factory_payment',
+      code: 'ORPHAN_PAYMENT_LEDGER',
+      sql: `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
+            WHERE e.source_type = 'factory_payment'
+              AND NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = e.source_id)`
+    },
+    {
+      sourceType: 'factory_deduction',
+      code: 'ORPHAN_DEDUCTION_LEDGER',
+      sql: `SELECT e.id, e.entry_no, e.factory_id FROM factory_ledger_entries e
+            WHERE e.source_type = 'factory_deduction'
+              AND NOT EXISTS (SELECT 1 FROM factory_deductions fd WHERE fd.id = e.source_id)`
+    }
+  ]
+
+  for (const chk of orphanChecks) {
+    const orphans = db.prepare(chk.sql).all() as Array<{
+      id: number
+      entry_no: string
+      factory_id: number
+    }>
+    for (const o of orphans) {
+      pushErr({
+        code: chk.code,
+        message: `Orphan ${chk.sourceType} ledger entry ${o.entry_no}.`,
+        factoryId: o.factory_id,
+        ledgerEntryId: o.id
+      })
+    }
   }
 
-  // 4. Factory-level mathematical identity checks
+  // G. Factory-level mathematical identity checks (all integer paisa)
   for (const f of factoryRows) {
     const payable = computeFactoryPayablePaisa(db, f.id)
     const advance = computeUnadjustedAdvancePaisa(db, f.id)
@@ -2894,22 +3407,29 @@ export function reconcileFactoryLedger(
     const advSources = listAdvanceSources(db, f.id)
     const advSourceSum = advSources.reduce((s, a) => s + a.remainingAmountPaisa, 0)
 
+    if (!Number.isSafeInteger(payable) || !Number.isSafeInteger(advance)) {
+      pushErr({
+        code: 'NON_INTEGER_BALANCE',
+        message: `Factory "${f.name}" has non-integer paisa balance.`,
+        factoryId: f.id
+      })
+    }
     if (payable < 0) {
-      issues.push({
+      pushErr({
         code: 'NEGATIVE_FACTORY_PAYABLE',
         message: `Factory "${f.name}" has negative payable: ${payable} paisa.`,
         factoryId: f.id
       })
     }
     if (advance < 0) {
-      issues.push({
+      pushErr({
         code: 'NEGATIVE_UNADJUSTED_ADVANCE',
         message: `Factory "${f.name}" has negative unadjusted advance: ${advance} paisa.`,
         factoryId: f.id
       })
     }
     if (genPool < 0) {
-      issues.push({
+      pushErr({
         code: 'NEGATIVE_GENERAL_POOL',
         message: `Factory "${f.name}" has negative general payable pool: ${genPool} paisa.`,
         factoryId: f.id
@@ -2917,7 +3437,7 @@ export function reconcileFactoryLedger(
     }
     for (const po of poList) {
       if (po.outstandingPayablePaisa < 0) {
-        issues.push({
+        pushErr({
           code: 'NEGATIVE_PURCHASE_OUTSTANDING',
           message: `Purchase "${po.purchaseNo}" has negative outstanding: ${po.outstandingPayablePaisa} paisa.`,
           factoryId: f.id,
@@ -2926,8 +3446,16 @@ export function reconcileFactoryLedger(
       }
     }
     for (const src of advSources) {
+      if (src.consumedNetPaisa > src.originalAmountPaisa) {
+        pushErr({
+          code: 'OVERCONSUMED_ADVANCE_SOURCE',
+          message: `Advance source "${src.sourceRef}" consumed (${src.consumedNetPaisa}) exceeds original (${src.originalAmountPaisa}).`,
+          factoryId: f.id,
+          ledgerEntryId: src.sourceLedgerEntryId
+        })
+      }
       if (src.remainingAmountPaisa < 0) {
-        issues.push({
+        pushErr({
           code: 'NEGATIVE_ADVANCE_SOURCE',
           message: `Advance source "${src.sourceRef}" has negative remaining balance: ${src.remainingAmountPaisa} paisa.`,
           factoryId: f.id,
@@ -2936,14 +3464,14 @@ export function reconcileFactoryLedger(
       }
     }
     if (poSum + genPool !== payable) {
-      issues.push({
+      pushErr({
         code: 'PAYABLE_IDENTITY_BROKEN',
         message: `Factory "${f.name}": PO sum (${poSum}) + General pool (${genPool}) != Payable (${payable}).`,
         factoryId: f.id
       })
     }
     if (advSourceSum !== advance) {
-      issues.push({
+      pushErr({
         code: 'ADVANCE_IDENTITY_BROKEN',
         message: `Factory "${f.name}": Advance source sum (${advSourceSum}) != Unadjusted advance (${advance}).`,
         factoryId: f.id

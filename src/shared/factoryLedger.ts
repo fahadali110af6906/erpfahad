@@ -729,11 +729,16 @@ export interface InwardBatchLedgerLinkRecord {
 }
 
 export interface LedgerReconciliationIssue {
+  severity: 'error' | 'warning'
   code: string
   message: string
   factoryId?: number
   purchaseId?: number
   paymentId?: number
+  chequeId?: number
+  adjustmentId?: number
+  deductionId?: number
+  openingBalanceId?: number
   inwardBatchId?: number
   ledgerEntryId?: number
 }
