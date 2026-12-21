@@ -1,0 +1,1556 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AF Shoes ERP v6.0 — Phase 09 Auth & RBAC UI Prototype (DEMO ONLY)</title>
+  <style>
+    :root {
+      --bg-titlebar: #fafbff;
+      --bg-menubar: #e9ebef;
+      --bg-workspace: #ebeff2;
+      --bg-card: #ffffff;
+      --bg-statusbar: #f3f4f8;
+      --border-subtle: #dde3ea;
+      --border-strong: #c8d1dc;
+      --text-primary: #1f2937;
+      --text-secondary: #526071;
+      --text-muted: #6b7280;
+      --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.06);
+      --shadow-tile: 0 2px 6px rgba(15, 23, 42, 0.12);
+      --radius-card: 10px;
+      --radius-btn: 7px;
+      --radius-tile: 9px;
+      --accent-blue: #3a6cdd;
+      --accent-teal: #28a4b0;
+      --accent-green: #20a168;
+      --accent-amber: #dc9c30;
+      --accent-red: #ca4d2f;
+      --accent-owner: #ed5472;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text-primary);
+      background: var(--bg-workspace);
+      overflow: hidden;
+      font-size: 13px;
+    }
+
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent-blue);
+      outline-offset: 1px;
+    }
+
+    /* Prototype Demo Banner (clearly separated from desktop shell) */
+    .demo-banner {
+      height: 30px;
+      background: #1e293b;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      font-size: 11px;
+      gap: 8px;
+      flex-shrink: 0;
+      overflow-x: auto;
+    }
+    .demo-pill {
+      background: #dc9c30;
+      color: #111827;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      white-space: nowrap;
+      letter-spacing: 0.3px;
+    }
+    .demo-jumps {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: nowrap;
+    }
+    .demo-jump-btn {
+      background: #334155;
+      color: #e2e8f0;
+      border: 1px solid #475569;
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-family: inherit;
+    }
+    .demo-jump-btn:hover { background: #475569; }
+    .demo-jump-btn.active { background: #3a6cdd; border-color: #60a5fa; color: #fff; font-weight: 700; }
+
+    /* Shell Wrapper */
+    .erp-shell {
+      display: flex;
+      flex-direction: column;
+      width: 100vw;
+      height: calc(100vh - 30px);
+      background: var(--bg-workspace);
+      overflow: hidden;
+    }
+
+    /* Title Bar */
+    .titlebar {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 30px; padding-inline-start: 10px;
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid #e2e6ec;
+      user-select: none; flex-shrink: 0;
+    }
+    .titlebar-left { display: flex; align-items: center; gap: 8px; }
+    .titlebar-app-dot {
+      width: 14px; height: 14px; border-radius: 3px;
+      background: linear-gradient(135deg, #fb6969, #e24675);
+      color: #fff; font-size: 9px; font-weight: 800;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .titlebar-text { font-size: 12px; color: #253041; }
+    .titlebar-controls { display: flex; height: 100%; }
+    .win-btn {
+      width: 44px; height: 100%; border: none; background: transparent;
+      color: #374151; font-size: 11px; cursor: pointer;
+    }
+    .win-btn:hover { background: #e2e6ee; }
+    .win-btn.close:hover { background: #e81123; color: #fff; }
+
+    /* Menu Bar */
+    .menubar {
+      display: flex; align-items: center; gap: 2px;
+      height: 26px; padding: 0 8px;
+      background: var(--bg-menubar);
+      border-bottom: 1px solid #d5dae2;
+      flex-shrink: 0; user-select: none;
+    }
+    .menu-trigger {
+      height: 22px; padding: 0 8px; border: 1px solid transparent;
+      border-radius: 3px; background: transparent; color: #1f2937;
+      font-size: 12px; font-family: inherit; cursor: pointer;
+    }
+    .menu-trigger:hover { background: #d8dee8; border-color: #c2cad6; }
+
+    /* 12-Tile Horizontal Ribbon (NO LEFT SIDEBAR) */
+    .ribbon-bar {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 6px; padding: 8px 10px 7px;
+      background: #f5f6f9;
+      border-bottom: 1px solid #dfe4ec;
+      flex-shrink: 0;
+    }
+    .ribbon-tile {
+      position: relative;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 2px; min-height: 76px; height: 76px; padding: 4px 3px;
+      border: 2px solid transparent; border-radius: var(--radius-tile);
+      color: #fff; cursor: pointer; box-shadow: var(--shadow-tile);
+      text-align: center; font-family: inherit; overflow: hidden;
+    }
+    .ribbon-tile:hover { filter: brightness(1.04); }
+    .ribbon-tile.active {
+      border-color: #1f2937;
+      box-shadow: 0 0 0 2px rgba(255,255,255,0.9), 0 4px 12px rgba(15,23,42,0.24);
+    }
+    .ribbon-tile.locked {
+      opacity: 0.56;
+      filter: grayscale(0.3);
+    }
+    .ribbon-lock-tag {
+      position: absolute; top: 3px; inset-inline-end: 3px;
+      background: rgba(15,23,42,0.78); color: #fff;
+      font-size: 8px; font-weight: 700; padding: 1px 4px; border-radius: 3px;
+    }
+    .ribbon-icon { font-size: 16px; line-height: 1; }
+    .ribbon-title { font-size: 10px; font-weight: 700; line-height: 1.12; text-shadow: 0 1px 1px rgba(0,0,0,0.16); }
+    .ribbon-subtitle { font-size: 8.3px; opacity: 0.92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+    /* Brand Utility Bar */
+    .brand-utility-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 7px 12px; background: #fff; border-bottom: 1px solid #dfe4ec; flex-shrink: 0;
+    }
+    .brand-block { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .af-mark {
+      width: 38px; height: 38px; border-radius: 8px;
+      background: linear-gradient(135deg, #fb6969, #e24675);
+      color: #fff; font-weight: 900; font-size: 15px;
+      display: inline-flex; align-items: center; justify-content: center;
+      box-shadow: 0 2px 5px rgba(226, 70, 117, 0.25);
+    }
+    .brand-name { font-size: 18px; font-weight: 900; color: #111827; line-height: 1; }
+    .brand-sub { font-size: 8.5px; font-weight: 700; color: #4b5563; letter-spacing: 0.4px; margin-top: 2px; }
+    .utility-right { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+    .pill-meta {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 26px; padding: 0 9px; border-radius: 6px;
+      background: #f3f4f8; border: 1px solid var(--border-subtle);
+      font-size: 11px; color: var(--text-primary); font-weight: 600; white-space: nowrap;
+    }
+    .role-badge {
+      padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: 0.2px;
+    }
+    .role-owner { background: #fce7f3; color: #be123c; border: 1px solid #f9a8d4; }
+    .role-salesman { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
+    .util-btn {
+      height: 26px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: #fff;
+      font-size: 11px; font-weight: 700; color: var(--text-primary);
+      cursor: pointer; font-family: inherit; white-space: nowrap;
+    }
+    .util-btn:hover { background: #f1f5f9; }
+    .util-btn.danger { color: #b91c1c; border-color: #fca5a5; background: #fef2f2; }
+    .util-btn.danger:hover { background: #fee2e2; }
+
+    /* Workspace */
+    .workspace {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Centered Auth Backdrop */
+    .auth-canvas {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      overflow-y: auto;
+      background: linear-gradient(180deg, #ebeff2 0%, #e1e7ee 100%);
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 460px;
+      background: #fff;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-card);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.10);
+      overflow: hidden;
+    }
+    .auth-card.wide { max-width: 540px; }
+    .auth-card-header {
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #fafbff;
+      display: flex; align-items: center; gap: 12px;
+    }
+    .auth-card-title { font-size: 17px; font-weight: 800; margin: 0; color: #111827; }
+    .auth-card-sub { font-size: 11.5px; color: var(--text-secondary); margin: 2px 0 0; }
+    .auth-card-body { padding: 18px 22px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .auth-card-footer {
+      padding: 10px 22px; background: #f8fafc;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px; color: var(--text-muted);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+
+    /* Form Controls */
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 12px; font-weight: 700; color: var(--text-primary); }
+    .input-group { position: relative; display: flex; align-items: center; }
+    .input, .select {
+      width: 100%; height: 34px; padding: 0 10px;
+      border: 1px solid var(--border-strong); border-radius: var(--radius-btn);
+      font-family: inherit; font-size: 12.5px; color: var(--text-primary); background: #fff;
+    }
+    .input-group .input { padding-inline-end: 58px; }
+    .pw-toggle {
+      position: absolute; inset-inline-end: 4px;
+      height: 26px; padding: 0 8px; border: none; border-radius: 5px;
+      background: #f1f5f9; color: var(--text-secondary);
+      font-size: 10.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .pw-toggle:hover { background: #e2e8f0; }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 32px; padding: 0 14px; border-radius: var(--radius-btn);
+      border: 1px solid var(--border-strong); background: #fff; color: var(--text-primary);
+      font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: #f1f5f9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--accent-blue); border-color: #2c57be; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #2f5cc7; }
+    .btn-teal { background: var(--accent-teal); border-color: #218b96; color: #fff; }
+    .btn-danger { background: #dc2626; border-color: #b91c1c; color: #fff; }
+    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-sm { height: 26px; padding: 0 9px; font-size: 11px; }
+
+    /* Alerts & Badges */
+    .alert {
+      padding: 9px 12px; border-radius: 7px; font-size: 11.5px; line-height: 1.4;
+      border: 1px solid transparent;
+    }
+    .alert-info { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+    .alert-warn { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+    .alert-danger { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+    .alert-success { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; white-space: nowrap;
+    }
+    .badge-active { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+    .badge-disabled { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .badge-locked { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .badge-reset { background: #e0e7ff; color: #3730a3; border: 1px solid #a5b4fc; }
+
+    /* Recovery Code Box */
+    .recovery-box {
+      background: #0f172a; color: #fde68a;
+      font-family: Consolas, 'Courier New', monospace;
+      font-size: 18px; font-weight: 800; letter-spacing: 1.5px;
+      padding: 14px; border-radius: 8px; text-align: center;
+      border: 2px dashed #f59e0b; user-select: all;
+    }
+
+    /* Sub-Tabs Hub inside System Settings */
+    .hub-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: #fff; border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card); padding: 10px 14px;
+      box-shadow: var(--shadow-card); flex-shrink: 0;
+    }
+    .hub-title { font-size: 15px; font-weight: 800; margin: 0; }
+    .hub-sub { font-size: 11px; color: var(--text-secondary); margin: 2px 0 0; }
+    .subtabs {
+      display: flex; gap: 6px; border-bottom: 2px solid var(--border-subtle);
+      padding-bottom: 0; flex-shrink: 0;
+    }
+    .subtab-btn {
+      padding: 8px 14px; border: 1px solid var(--border-subtle); border-bottom: none;
+      border-radius: 7px 7px 0 0; background: #f3f4f8; color: var(--text-secondary);
+      font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .subtab-btn.active {
+      background: #fff; color: #111827; border-color: var(--border-strong);
+      border-top: 3px solid var(--accent-owner); margin-bottom: -2px; padding-bottom: 9px;
+    }
+    .subtab-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Cards & Tables */
+    .card {
+      background: #fff; border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card); box-shadow: var(--shadow-card);
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .kpi-card {
+      background: #fff; border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-card); padding: 11px 14px; box-shadow: var(--shadow-card);
+    }
+    .kpi-label { font-size: 11px; font-weight: 700; color: var(--text-secondary); }
+    .kpi-val { font-size: 20px; font-weight: 800; color: #111827; margin-top: 2px; }
+
+    .table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      background: #f3f4f8; color: var(--text-secondary); font-weight: 700;
+      text-align: start; padding: 8px 10px; border-bottom: 1px solid var(--border-strong); white-space: nowrap;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #f8fafc; }
+
+    .owner-only-cell {
+      background: #f8fafc; color: #64748b; font-size: 10px; font-weight: 700;
+      text-align: center; white-space: nowrap;
+    }
+    .matrix-chk { width: 15px; height: 15px; cursor: pointer; }
+    .text-center { text-align: center; }
+
+    /* Filters bar */
+    .filters-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+    .filters-row .field { min-width: 140px; flex: 1; }
+
+    /* Status Bar */
+    .statusbar {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 24px; padding: 0 10px; background: var(--bg-statusbar);
+      border-top: 1px solid #d5dae2; font-size: 11px; color: var(--text-secondary);
+      flex-shrink: 0; white-space: nowrap; overflow: hidden;
+    }
+
+    /* Modals & Lock Overlay */
+    .modal-backdrop {
+      position: fixed; inset: 30px 0 0 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 200; padding: 16px;
+    }
+    .lock-backdrop {
+      position: fixed; inset: 30px 0 0 0;
+      background: rgba(235, 239, 242, 0.94);
+      backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 300; padding: 16px;
+    }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .checklist { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+    .checklist li.ok { color: #065f46; font-weight: 600; }
+    .checklist li.no { color: #6b7280; }
+    .row-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Clearly Marked DEMO / DESIGN ONLY Control Strip -->
+  <div class="demo-banner" role="region" aria-label="Prototype controls">
+    <div style="display:flex;align-items:center;gap:8px;white-space:nowrap;">
+      <span class="demo-pill">DEMO / DESIGN ONLY</span>
+      <span>Synthetic data · Not real authentication · No SQLite / IPC</span>
+    </div>
+    <div class="demo-jumps" id="demoJumps">
+      <button class="demo-jump-btn" data-jump="login">1 Login</button>
+      <button class="demo-jump-btn" data-jump="setup">2 Setup</button>
+      <button class="demo-jump-btn" data-jump="setup-done">3 Recovery</button>
+      <button class="demo-jump-btn" data-jump="login-locked">4 Locked</button>
+      <button class="demo-jump-btn" data-jump="owner-shell">5 Owner</button>
+      <button class="demo-jump-btn" data-jump="salesman-shell">6 Salesman</button>
+      <button class="demo-jump-btn" data-jump="users">7 Users</button>
+      <button class="demo-jump-btn" data-jump="create-user">8 Create</button>
+      <button class="demo-jump-btn" data-jump="permissions">10 Perms</button>
+      <button class="demo-jump-btn" data-jump="my-password">12 My Pw</button>
+      <button class="demo-jump-btn" data-jump="lock">13 Lock</button>
+      <button class="demo-jump-btn" data-jump="security">14 Security</button>
+      <button class="demo-jump-btn" data-jump="audit">15 Audit</button>
+      <button class="demo-jump-btn" id="rtlToggleBtn">LTR/RTL</button>
+    </div>
+  </div>
+
+  <div class="erp-shell" id="erpShell">
+    <!-- Native-Style Title Bar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <span class="titlebar-app-dot">AF</span>
+        <span class="titlebar-text">AF Shoes ERP v6.0 — Ladies Shoes Wholesale Desktop ERP [Phase 09 Prototype]</span>
+      </div>
+      <div class="titlebar-controls">
+        <button class="win-btn" title="Minimize (demo)" aria-label="Minimize">—</button>
+        <button class="win-btn" title="Maximize (demo)" aria-label="Maximize">□</button>
+        <button class="win-btn close" title="Close (demo)" aria-label="Close">×</button>
+      </div>
+    </header>
+
+    <!-- Main Dynamic Area -->
+    <div id="appRoot" style="flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden;"></div>
+
+    <!-- Bottom Desktop Status Bar -->
+    <footer class="statusbar">
+      <div id="statusLeft">Offline Prototype Mode · Synthetic Demo Data · Packing Rule: 6-Pair &amp; 12-Pair Complete Only</div>
+      <div id="statusRight">Direction: LTR · AF Shoes Enterprise ERP v6.0</div>
+    </footer>
+  </div>
+
+  <!-- Modal Host -->
+  <div id="modalHost"></div>
+
+  <!-- Lock Overlay Host -->
+  <div id="lockHost"></div>
+
+  <script>
+    // =========================================================================
+    // SYNTHETIC DEMO STATE ONLY (NO REAL PASSWORDS, HASHES, IPC, OR SQLITE)
+    // =========================================================================
+    const RIBBON_TILES = [
+      { id: 'dashboard', title: 'Dashboard', sub: 'Overview & KPIs', icon: '🏠', g1: '#FB6969', g2: '#F05C6C', perm: 'dashboard.view' },
+      { id: 'stock-inventory', title: 'Stock & Inventory', sub: 'Flats, Heels, Wedges', icon: '✨', g1: '#F39A40', g2: '#EB8833', perm: 'catalog.view' },
+      { id: 'carton-matrix', title: 'Carton & Size Matrix (36-41)', sub: '6-Pair & 12-Pair Sets', icon: '📦', g1: '#9C60D1', g2: '#8146BC', perm: 'stock.view' },
+      { id: 'wholesale-bookings', title: 'Wholesale Bookings', sub: 'Orders & Drafts', icon: '🛒', g1: '#32AEB8', g2: '#27A3BB', perm: 'dashboard.view' },
+      { id: 'dealers-retailers', title: 'Dealers & Retailers', sub: 'Client Ledgers', icon: '👥', g1: '#4CBA7B', g2: '#37A671', perm: 'owner-only' },
+      { id: 'factory-purchase', title: 'Factory Purchase', sub: 'Inward & Ledger', icon: '🏭', g1: '#DF6941', g2: '#CA4D2F', perm: 'owner-only' },
+      { id: 'cargo-bilty', title: 'Cargo & Bilty Dispatch', sub: 'Transporters', icon: '🚚', g1: '#4771D5', g2: '#365CC2', perm: 'dashboard.view' },
+      { id: 'invoices-billing', title: 'Invoices & Billing', sub: 'Owner Approval', icon: '📄', g1: '#E8B341', g2: '#DC9C30', perm: 'owner-only' },
+      { id: 'cash-bank', title: 'Cash & Bank Accounts', sub: 'Registers & Receipts', icon: '💼', g1: '#54BE8E', g2: '#48B58C', perm: 'owner-only' },
+      { id: 'reports-bi', title: 'Reports & BI', sub: 'Analytics', icon: '📊', g1: '#A15AD4', g2: '#8848C3', perm: 'owner-only' },
+      { id: 'staff-payroll', title: 'Staff & Payroll', sub: 'Attendance & Salaries', icon: '🧑‍💼', g1: '#4798D7', g2: '#4187CF', perm: 'owner-only' },
+      { id: 'system-settings', title: 'System Settings', sub: 'Config, Users & RTL', icon: '⚙️', g1: '#ED5472', g2: '#E24675', perm: 'self' }
+    ];
+
+    const MENUS = ['File','Edit','View','Catalog','Stock','Sales','Purchase','Factory','Accounts','Reports','Window','Help'];
+
+    const PERMISSION_MODULES = [
+      { key: 'dashboard', name: 'Dashboard (Operational)', actions: { view: 'dashboard.view', create: null, edit: null, approve: null, reverse: null, delete: null } },
+      { key: 'catalog', name: 'Product & Design Catalog', actions: { view: 'catalog.view', create: 'catalog.create', edit: 'catalog.edit', approve: null, reverse: null, delete: 'OWNER_ONLY' } },
+      { key: 'stock_view', name: 'Stock Overview & Size Matrix', actions: { view: 'stock.view', create: null, edit: null, approve: null, reverse: null, delete: null } },
+      { key: 'stock_ops', name: 'Stock Ledger / Transfer', actions: { view: 'stock.ledger.view', create: 'OWNER_ONLY', edit: null, approve: null, reverse: null, delete: null } },
+      { key: 'stock_sens', name: 'Opening Stock & Adjustment', actions: { view: null, create: 'OWNER_ONLY', edit: null, approve: 'OWNER_ONLY', reverse: null, delete: null } },
+      { key: 'damaged', name: 'Damaged / Wasted Exceptions', actions: { view: 'damaged.view', create: 'OWNER_ONLY', edit: null, approve: 'OWNER_ONLY', reverse: 'OWNER_ONLY', delete: null } },
+      { key: 'purchase', name: 'Factory Master & Purchases', actions: { view: 'purchase.view', create: 'purchase.draft.create', edit: 'purchase.draft.edit', approve: 'OWNER_ONLY', reverse: 'OWNER_ONLY', delete: 'OWNER_ONLY' } },
+      { key: 'ledger', name: 'Unified Factory Ledger & Payments', actions: { view: 'OWNER_ONLY', create: 'OWNER_ONLY', edit: null, approve: 'OWNER_ONLY', reverse: 'OWNER_ONLY', delete: 'OWNER_ONLY' } },
+      { key: 'security', name: 'Users, Permissions, Security & Audit', actions: { view: 'OWNER_ONLY', create: 'OWNER_ONLY', edit: 'OWNER_ONLY', approve: 'OWNER_ONLY', reverse: null, delete: 'OWNER_ONLY' } },
+      { key: 'backup', name: 'Database Backup Restore', actions: { view: 'OWNER_ONLY', create: 'OWNER_ONLY', edit: null, approve: 'OWNER_ONLY', reverse: 'OWNER_ONLY', delete: null } }
+    ];
+
+    const DEFAULT_SALESMAN_PERMS = ['dashboard.view', 'catalog.view', 'stock.view'];
+
+    const state = {
+      screen: 'login', // login | setup | setup-done | shell
+      loginError: '',
+      loginErrorType: '', // invalid | disabled | locked
+      failedAttempts: 0,
+      isLockedOverlay: false,
+      lockError: '',
+      dir: 'ltr',
+      currentUserId: null,
+      activeTile: 'dashboard',
+      activeSettingsTab: 'users', // users | permissions | security | audit | my-password
+      selectedPermUserId: 'u-sales-1',
+      notice: '',
+      setupDraft: { fullName: '', username: '', recoveryCode: 'AFSH-DEMO-7K4M-9P2Q' },
+      security: { timeoutMinutes: 10, maxAttempts: 5, lockoutMinutes: 15, minPwLen: 10 },
+      auditFilters: { from: '', to: '', user: 'all', event: 'all', outcome: 'all', q: '' },
+      users: [
+        {
+          id: 'u-owner', displayName: 'Fahad Ali (Owner)', username: 'owner', role: 'owner',
+          status: 'active', mustChangePassword: false, lastLogin: '2026-12-21 19:12', createdAt: '2026-01-10',
+          permissions: ['*']
+        },
+        {
+          id: 'u-sales-1', displayName: 'Bilal Ahmed', username: 'bilal.sales', role: 'salesman',
+          status: 'active', mustChangePassword: false, lastLogin: '2026-12-21 18:40', createdAt: '2026-04-15',
+          permissions: ['dashboard.view', 'catalog.view', 'stock.view']
+        },
+        {
+          id: 'u-sales-2', displayName: 'Usman Raza', username: 'usman.sales', role: 'salesman',
+          status: 'disabled', mustChangePassword: false, lastLogin: '2026-11-30 14:05', createdAt: '2026-06-02',
+          permissions: ['dashboard.view', 'catalog.view', 'stock.view', 'stock.ledger.view']
+        },
+        {
+          id: 'u-sales-3', displayName: 'Kamran Malik', username: 'kamran.sales', role: 'salesman',
+          status: 'locked', mustChangePassword: true, lastLogin: 'Never', createdAt: '2026-12-18',
+          permissions: ['dashboard.view', 'catalog.view', 'stock.view']
+        }
+      ],
+      auditLogs: [
+        { ts: '2026-12-21 19:12:04', user: 'owner', role: 'owner', event: 'auth.login.success', target: 'session', outcome: 'success', details: 'Interactive desktop sign-in' },
+        { ts: '2026-12-21 18:55:21', user: 'bilal.sales', role: 'salesman', event: 'authz.denied', target: 'factory-ledger', outcome: 'failure', details: 'Attempted Owner-only Factory Ledger access' },
+        { ts: '2026-12-21 18:40:10', user: 'bilal.sales', role: 'salesman', event: 'auth.login.success', target: 'session', outcome: 'success', details: 'Interactive desktop sign-in' },
+        { ts: '2026-12-20 17:15:33', user: 'kamran.sales', role: 'salesman', event: 'auth.login.locked', target: 'user:u-sales-3', outcome: 'failure', details: '5 consecutive failed attempts (15m lockout)' },
+        { ts: '2026-12-18 11:02:49', user: 'owner', role: 'owner', event: 'user.created', target: 'user:u-sales-3', outcome: 'success', details: 'Created Salesman account (reset required on first login)' },
+        { ts: '2026-12-15 16:28:11', user: 'owner', role: 'owner', event: 'permission.updated', target: 'user:u-sales-1', outcome: 'success', details: 'Assigned safe read-only default permissions' },
+        { ts: '2026-12-01 09:30:00', user: 'owner', role: 'owner', event: 'user.deactivated', target: 'user:u-sales-2', outcome: 'success', details: 'Account deactivated; active session revoked' },
+        { ts: '2026-11-28 14:10:05', user: 'owner', role: 'owner', event: 'security.settings.updated', target: 'security_settings', outcome: 'success', details: 'Inactivity timeout set to 10 minutes' },
+        { ts: '2026-01-10 10:00:00', user: 'owner', role: 'owner', event: 'auth.setup.completed', target: 'user:u-owner', outcome: 'success', details: 'Initial Owner setup completed (recovery code issued once)' }
+      ]
+    };
+
+    function getCurrentUser() {
+      return state.users.find(u => u.id === state.currentUserId) || null;
+    }
+
+    function addAudit(event, target, outcome, details) {
+      const u = getCurrentUser();
+      const now = new Date();
+      const ts = now.toISOString().replace('T', ' ').slice(0, 19);
+      state.auditLogs.unshift({
+        ts,
+        user: u ? u.username : 'anonymous',
+        role: u ? u.role : '-',
+        event, target, outcome, details
+      });
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function badgeForStatus(u) {
+      if (u.status === 'active' && u.mustChangePassword) return '<span class="badge badge-reset">Reset Pending</span>';
+      if (u.status === 'active') return '<span class="badge badge-active">Active</span>';
+      if (u.status === 'disabled') return '<span class="badge badge-disabled">Deactivated</span>';
+      return '<span class="badge badge-locked">Locked (15m)</span>';
+    }
+
+    function canAccessTile(user, tile) {
+      if (!user) return false;
+      if (user.role === 'owner') return true;
+      if (tile.perm === 'self') return true;
+      if (tile.perm === 'owner-only') return false;
+      return user.permissions.includes(tile.perm);
+    }
+
+    // =========================================================================
+    // RENDERERS
+    // =========================================================================
+    function render() {
+      document.documentElement.dir = state.dir;
+      document.getElementById('statusRight').textContent = `Direction: ${state.dir.toUpperCase()} · AF Shoes Enterprise ERP v6.0`;
+      const root = document.getElementById('appRoot');
+
+      if (state.screen === 'login') root.innerHTML = renderLogin();
+      else if (state.screen === 'setup') root.innerHTML = renderSetup();
+      else if (state.screen === 'setup-done') root.innerHTML = renderSetupDone();
+      else root.innerHTML = renderShell();
+
+      renderLockOverlay();
+      bindEvents();
+    }
+
+    function renderLogin() {
+      const locked = state.loginErrorType === 'locked';
+      let alertHtml = '';
+      if (state.loginError) {
+        const cls = state.loginErrorType === 'locked' ? 'alert-warn' : 'alert-danger';
+        alertHtml = `<div class="alert ${cls}" role="alert">${esc(state.loginError)}</div>`;
+      }
+      return `
+        <main class="auth-canvas">
+          <section class="auth-card" aria-label="Sign in">
+            <div class="auth-card-header">
+              <span class="af-mark">AF</span>
+              <div>
+                <h1 class="auth-card-title">Sign In — AF Shoes ERP</h1>
+                <p class="auth-card-sub">Offline Windows Desktop · Wholesale Ladies Footwear</p>
+              </div>
+            </div>
+            <form class="auth-card-body" id="loginForm">
+              ${alertHtml}
+              <div class="field">
+                <label for="loginUser">Username</label>
+                <input class="input" id="loginUser" type="text" autocomplete="username" placeholder="Enter username" ${locked ? 'disabled' : ''} value="" />
+              </div>
+              <div class="field">
+                <label for="loginPw">Password</label>
+                <div class="input-group">
+                  <input class="input" id="loginPw" type="password" autocomplete="current-password" placeholder="Enter password" ${locked ? 'disabled' : ''} />
+                  <button type="button" class="pw-toggle" data-toggle-pw="loginPw">Show</button>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary" ${locked ? 'disabled' : ''} style="width:100%;height:36px;">
+                ${locked ? 'Account Temporarily Locked (15:00)' : 'Sign In'}
+              </button>
+              <div class="alert alert-info" style="font-size:11px;">
+                <strong>Prototype Quick Login Hints (Demo Only):</strong><br/>
+                Enter <code>owner</code> (Owner) or <code>bilal.sales</code> (Salesman) with any password to preview authenticated shells, or use <code>usman.sales</code> for disabled state.
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" id="simInvalidBtn">Simulate Invalid</button>
+                <button type="button" class="btn btn-sm" id="simDisabledBtn">Simulate Deactivated</button>
+                <button type="button" class="btn btn-sm" id="simLockedBtn">Simulate Lockout (5 fails)</button>
+                <button type="button" class="btn btn-sm" id="clearLoginErrBtn">Clear State</button>
+              </div>
+            </form>
+            <div class="auth-card-footer">
+              <span>No public signup · No Remember Me</span>
+              <span>Failed attempts: ${state.failedAttempts}/${state.security.maxAttempts}</span>
+            </div>
+          </section>
+        </main>`;
+    }
+
+    function renderSetup() {
+      return `
+        <main class="auth-canvas">
+          <section class="auth-card wide" aria-label="First-Time Owner Setup">
+            <div class="auth-card-header">
+              <span class="af-mark">AF</span>
+              <div>
+                <h1 class="auth-card-title">First-Time Owner Setup</h1>
+                <p class="auth-card-sub">Step 1 of 2 — Create the sole Owner account for this ERP installation</p>
+              </div>
+            </div>
+            <form class="auth-card-body" id="setupForm">
+              <div class="alert alert-info">
+                No Owner account exists yet. No default username or password is created. In production, credentials are stored locally as salted cryptographic hashes (<code>scrypt</code>) and never in plaintext.
+              </div>
+              <div id="setupError"></div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="setupName">Full Display Name</label>
+                  <input class="input" id="setupName" type="text" placeholder="e.g. Fahad Ali" value="${esc(state.setupDraft.fullName)}" />
+                </div>
+                <div class="field">
+                  <label for="setupUser">Owner Username</label>
+                  <input class="input" id="setupUser" type="text" placeholder="e.g. owner" value="${esc(state.setupDraft.username)}" />
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <label for="setupPw">Password (min 10 chars)</label>
+                  <div class="input-group">
+                    <input class="input" id="setupPw" type="password" placeholder="At least 10 characters" />
+                    <button type="button" class="pw-toggle" data-toggle-pw="setupPw">Show</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="setupPw2">Confirm Password</label>
+                  <div class="input-group">
+                    <input class="input" id="setupPw2" type="password" placeholder="Re-enter password" />
+                    <button type="button" class="pw-toggle" data-toggle-pw="setupPw2">Show</button>
+                  </div>
+                </div>
+              </div>
+              <ul class="checklist" id="setupChecklist">
+                <li class="no" id="chkLen">○ Minimum 10 characters</li>
+                <li class="no" id="chkMatch">○ Passwords match</li>
+                <li class="no" id="chkUser">○ Valid display name &amp; username</li>
+              </ul>
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn" id="backToLoginBtn">Back to Login (Demo)</button>
+                <button type="submit" class="btn btn-primary" id="setupSubmitBtn">Create Owner Account &amp; Continue</button>
+              </div>
+            </form>
+            <div class="auth-card-footer">
+              <span>One-time setup only · Cannot create a second Owner</span>
+              <span>Offline-First Desktop</span>
+            </div>
+          </section>
+        </main>`;
+    }
+
+    function renderSetupDone() {
+      return `
+        <main class="auth-canvas">
+          <section class="auth-card wide" aria-label="Setup Complete">
+            <div class="auth-card-header">
+              <span class="af-mark" style="background:linear-gradient(135deg,#20a168,#0f766e);">✓</span>
+              <div>
+                <h1 class="auth-card-title">Owner Setup Complete</h1>
+                <p class="auth-card-sub">Step 2 of 2 — Save your one-time Owner recovery code</p>
+              </div>
+            </div>
+            <div class="auth-card-body">
+              <div class="alert alert-success">
+                Owner account <strong>${esc(state.setupDraft.fullName || 'Fahad Ali')}</strong> (<code>${esc(state.setupDraft.username || 'owner')}</code>) is ready (simulated).
+              </div>
+              <div class="alert alert-warn">
+                <strong>Important:</strong> This recovery code is shown <strong>only once</strong>. In production, only its cryptographic hash is stored in SQLite. Write it down and store it offline in a safe place.
+              </div>
+              <div class="recovery-box" id="recoveryCodeText">${esc(state.setupDraft.recoveryCode)}</div>
+              <div style="display:flex;justify-content:center;">
+                <button type="button" class="btn btn-sm" id="copyCodeBtn">Copy Recovery Code</button>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="ackRecoveryChk" />
+                I have written down and stored this recovery code securely offline.
+              </label>
+              <button type="button" class="btn btn-primary" id="proceedLoginBtn" disabled style="width:100%;height:36px;">
+                Proceed to Sign In
+              </button>
+            </div>
+            <div class="auth-card-footer">
+              <span>Recovery code is DEMO synthetic text</span>
+              <span>Never stored in plaintext</span>
+            </div>
+          </section>
+        </main>`;
+    }
+
+    function renderShell() {
+      const user = getCurrentUser();
+      const isOwner = user && user.role === 'owner';
+
+      const menuHtml = MENUS.map(m => `<button type="button" class="menu-trigger">${m}</button>`).join('');
+      const ribbonHtml = RIBBON_TILES.map(t => {
+        const allowed = canAccessTile(user, t);
+        const active = state.activeTile === t.id ? 'active' : '';
+        const locked = !allowed ? 'locked' : '';
+        return `
+          <button type="button" class="ribbon-tile ${active} ${locked}"
+            data-tile="${t.id}"
+            style="background:linear-gradient(180deg,${t.g1} 0%,${t.g2} 100%);"
+            title="${allowed ? t.title : t.title + ' — Requires Owner permission'}">
+            ${!allowed ? '<span class="ribbon-lock-tag">🔒 Owner</span>' : ''}
+            <span class="ribbon-icon" aria-hidden="true">${t.icon}</span>
+            <span class="ribbon-title">${esc(t.title)}</span>
+            <span class="ribbon-subtitle">${esc(t.sub)}</span>
+          </button>`;
+      }).join('');
+
+      let workspaceHtml = '';
+      if (state.notice) {
+        workspaceHtml += `<div class="alert alert-warn" style="flex-shrink:0;">${esc(state.notice)}</div>`;
+      }
+      if (state.activeTile === 'system-settings') {
+        workspaceHtml += renderSystemSettings(user, isOwner);
+      } else {
+        workspaceHtml += renderDashboardPreview(user, isOwner);
+      }
+
+      return `
+        <nav class="menubar" aria-label="Application menu bar">${menuHtml}</nav>
+        <nav class="ribbon-bar" aria-label="Primary 12-tile module ribbon">${ribbonHtml}</nav>
+        <section class="brand-utility-bar">
+          <div class="brand-block">
+            <span class="af-mark">AF</span>
+            <div>
+              <div class="brand-name">AF SHOES</div>
+              <div class="brand-sub">WHOLESALE LADIES FOOTWEAR ERP</div>
+            </div>
+          </div>
+          <div class="utility-right">
+            <span class="pill-meta">
+              👤 ${esc(user.displayName)}
+              <span class="role-badge ${isOwner ? 'role-owner' : 'role-salesman'}">${isOwner ? 'OWNER' : 'SALESMAN'}</span>
+            </span>
+            <button type="button" class="util-btn" id="lockNowBtn" title="Lock screen now (timeout: ${state.security.timeoutMinutes}m)">🔒 Lock</button>
+            <button type="button" class="util-btn danger" id="logoutBtn">↪ Logout</button>
+          </div>
+        </section>
+        <main class="workspace">${workspaceHtml}</main>`;
+    }
+
+    function renderDashboardPreview(user, isOwner) {
+      const tile = RIBBON_TILES.find(t => t.id === state.activeTile);
+      return `
+        <div class="hub-header">
+          <div>
+            <h2 class="hub-title">${esc(tile.icon)} ${esc(tile.title)} — ${isOwner ? 'Owner View' : 'Salesman View'}</h2>
+            <p class="hub-sub">Authenticated ERP Shell Preview · Exact 12 horizontal ribbon tiles · No left sidebar · No 13th tile</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" data-tile="system-settings">
+            Open System Settings (${isOwner ? 'Users / Perms / Audit' : 'My Password'})
+          </button>
+        </div>
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Active Designs (Catalog)</div><div class="kpi-val">148</div></div>
+          <div class="kpi-card"><div class="kpi-label">Available Cartons (6/12-Pair)</div><div class="kpi-val">620</div></div>
+          <div class="kpi-card"><div class="kpi-label">Pending Wholesale Drafts</div><div class="kpi-val">${isOwner ? '7' : 'View Only'}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Factory Ledger Payable</div><div class="kpi-val">${isOwner ? 'PKR 1,420,000' : '🔒 Restricted'}</div></div>
+        </div>
+        <div class="card">
+          <div style="font-weight:800;">Role Preview Summary</div>
+          ${isOwner
+            ? '<div class="alert alert-success">Signed in as <strong>Owner</strong>. All 12 ribbon tiles, financial approvals, User Management, Permissions Matrix, Security Settings, and Audit Trail are accessible.</div>'
+            : '<div class="alert alert-info">Signed in as <strong>Salesman</strong>. Restricted modules show a lock tag and cannot be opened. Note: UI restrictions are UX only — production authorization is enforced strictly inside the Electron main process.</div>'
+          }
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" id="switchOwnerPreview">Preview as Owner</button>
+            <button type="button" class="btn btn-sm" id="switchSalesmanPreview">Preview as Salesman</button>
+          </div>
+        </div>`;
+    }
+
+    function renderSystemSettings(user, isOwner) {
+      const tab = (!isOwner && state.activeSettingsTab !== 'my-password') ? 'my-password' : state.activeSettingsTab;
+      const tabs = [
+        { id: 'users', label: 'Users (Screen 7–9, 11)', ownerOnly: true },
+        { id: 'permissions', label: 'Permissions Matrix (Screen 10)', ownerOnly: true },
+        { id: 'security', label: 'Security Settings (Screen 14)', ownerOnly: true },
+        { id: 'audit', label: 'Audit Trail (Screen 15)', ownerOnly: true },
+        { id: 'my-password', label: 'My Password (Screen 12)', ownerOnly: false }
+      ];
+      const tabBar = tabs.map(t => {
+        const disabled = t.ownerOnly && !isOwner;
+        return `<button type="button" class="subtab-btn ${tab === t.id ? 'active' : ''}" data-stab="${t.id}" ${disabled ? 'disabled title="Owner only"' : ''}>
+          ${disabled ? '🔒 ' : ''}${t.label}
+        </button>`;
+      }).join('');
+
+      let body = '';
+      if (tab === 'users') body = renderUsersTab();
+      else if (tab === 'permissions') body = renderPermissionsTab();
+      else if (tab === 'security') body = renderSecurityTab();
+      else if (tab === 'audit') body = renderAuditTab();
+      else body = renderMyPasswordTab(user);
+
+      return `
+        <div class="hub-header">
+          <div>
+            <h2 class="hub-title">⚙️ System Settings — Access Control &amp; Security</h2>
+            <p class="hub-sub">Placed inside the existing System Settings ribbon tile (no new ribbon tile created)</p>
+          </div>
+        </div>
+        <div class="subtabs">${tabBar}</div>
+        ${body}`;
+    }
+
+    function renderUsersTab() {
+      const activeCount = state.users.filter(u => u.status === 'active').length;
+      const disabledCount = state.users.filter(u => u.status === 'disabled').length;
+      const lockedCount = state.users.filter(u => u.status === 'locked').length;
+      const rows = state.users.map(u => {
+        const isOwnerRow = u.role === 'owner';
+        const permLabel = isOwnerRow ? 'Full Owner Access' : `${u.permissions.length} granted`;
+        return `
+          <tr>
+            <td><strong>${esc(u.displayName)}</strong></td>
+            <td><code>${esc(u.username)}</code></td>
+            <td><span class="role-badge ${isOwnerRow ? 'role-owner' : 'role-salesman'}">${isOwnerRow ? 'OWNER' : 'SALESMAN'}</span></td>
+            <td>${badgeForStatus(u)}</td>
+            <td>${permLabel}</td>
+            <td>${esc(u.lastLogin)}</td>
+            <td>${esc(u.createdAt)}</td>
+            <td>
+              <div class="row-actions">
+                <button type="button" class="btn btn-sm" data-edit-user="${u.id}">Edit</button>
+                ${isOwnerRow ? '' : `<button type="button" class="btn btn-sm" data-perms-user="${u.id}">Permissions</button>`}
+                ${isOwnerRow ? '' : `<button type="button" class="btn btn-sm" data-reset-user="${u.id}">Reset Pw</button>`}
+                ${isOwnerRow
+                  ? '<button type="button" class="btn btn-sm" disabled title="Last active Owner cannot be deactivated">Deactivate</button>'
+                  : u.status === 'disabled'
+                    ? `<button type="button" class="btn btn-sm btn-teal" data-toggle-user="${u.id}">Reactivate</button>`
+                    : `<button type="button" class="btn btn-sm btn-danger" data-toggle-user="${u.id}">Deactivate</button>`
+                }
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">Total Accounts</div><div class="kpi-val">${state.users.length}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Active</div><div class="kpi-val" style="color:#065f46;">${activeCount}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Deactivated</div><div class="kpi-val" style="color:#991b1b;">${disabledCount}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Locked</div><div class="kpi-val" style="color:#92400e;">${lockedCount}</div></div>
+        </div>
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div style="font-weight:800;">User Accounts (Passwords &amp; hashes are never displayed)</div>
+            <button type="button" class="btn btn-primary btn-sm" id="openCreateUserBtn">+ Create Salesman</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Display Name</th><th>Username</th><th>Role</th><th>Status</th><th>Permissions</th><th>Last Login</th><th>Created</th><th>Actions</th></tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    function renderPermissionsTab() {
+      const salesmen = state.users.filter(u => u.role === 'salesman');
+      const target = salesmen.find(u => u.id === state.selectedPermUserId) || salesmen[0];
+      const options = salesmen.map(u => `<option value="${u.id}" ${u.id === target.id ? 'selected' : ''}>${esc(u.displayName)} (${esc(u.username)})</option>`).join('');
+      const cols = ['view','create','edit','approve','reverse','delete'];
+      const rows = PERMISSION_MODULES.map(m => {
+        const tds = cols.map(c => {
+          const val = m.actions[c];
+          if (!val) return '<td class="text-center" style="color:#9ca3af;">—</td>';
+          if (val === 'OWNER_ONLY') return '<td class="owner-only-cell">🔒 Owner</td>';
+          const checked = target.permissions.includes(val) ? 'checked' : '';
+          return `<td class="text-center"><input type="checkbox" class="matrix-chk" data-perm-key="${val}" ${checked} aria-label="${esc(m.name)} ${c}" /></td>`;
+        }).join('');
+        return `<tr><td><strong>${esc(m.name)}</strong></td>${tds}</tr>`;
+      }).join('');
+
+      return `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <label for="permUserSel" style="font-weight:700;">Salesman:</label>
+              <select class="select" id="permUserSel" style="width:240px;">${options}</select>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-sm" id="resetDefaultPermsBtn">Reset to Safe Default</button>
+              <button type="button" class="btn btn-primary btn-sm" id="savePermsBtn">Save Permissions</button>
+            </div>
+          </div>
+          <div class="alert alert-info" id="permSummaryBox">
+            Granted permissions (<strong>${target.permissions.length}</strong>): <code>${esc(target.permissions.join(', ') || 'none')}</code>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>ERP Module</th><th class="text-center">View</th><th class="text-center">Create</th><th class="text-center">Edit</th><th class="text-center">Approve</th><th class="text-center">Reverse</th><th class="text-center">Delete</th></tr>
+              </thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    function renderSecurityTab() {
+      return `
+        <div class="grid-2">
+          <div class="card">
+            <div style="font-weight:800;">Session &amp; Inactivity Lock</div>
+            <div class="field">
+              <label for="timeoutSel">Auto-lock after inactivity</label>
+              <select class="select" id="timeoutSel">
+                ${[5,10,15,30].map(m => `<option value="${m}" ${state.security.timeoutMinutes === m ? 'selected' : ''}>${m} minutes ${m === 10 ? '(Recommended Default)' : ''}</option>`).join('')}
+              </select>
+            </div>
+            <div class="alert alert-info">Sessions live strictly in main-process memory. No persistent "Remember Me". Closing the app clears the session immediately.</div>
+            <button type="button" class="btn btn-primary btn-sm" id="saveSecurityBtn" style="align-self:flex-start;">Save Security Settings</button>
+          </div>
+          <div class="card">
+            <div style="font-weight:800;">Login Protection &amp; Password Policy</div>
+            <div style="font-size:12px;line-height:1.8;">
+              • Max consecutive failed attempts: <strong>${state.security.maxAttempts}</strong><br/>
+              • Temporary lockout duration: <strong>${state.security.lockoutMinutes} minutes</strong><br/>
+              • Minimum password length: <strong>${state.security.minPwLen} characters</strong><br/>
+              • Planned hashing: <code>Node.js crypto.scrypt + random salt</code>
+            </div>
+            <div class="alert alert-warn"><strong>Offline Desktop Security Limit:</strong> App-level RBAC cannot stop someone with Windows Administrator access or direct access to the SQLite file. Use a strong Windows login and BitLocker/device encryption.</div>
+          </div>
+        </div>`;
+    }
+
+    function renderAuditTab() {
+      const f = state.auditFilters;
+      const users = [...new Set(state.auditLogs.map(l => l.user))];
+      const events = [...new Set(state.auditLogs.map(l => l.event))];
+      const filtered = state.auditLogs.filter(l => {
+        if (f.user !== 'all' && l.user !== f.user) return false;
+        if (f.event !== 'all' && l.event !== f.event) return false;
+        if (f.outcome !== 'all' && l.outcome !== f.outcome) return false;
+        if (f.from && l.ts.slice(0,10) < f.from) return false;
+        if (f.to && l.ts.slice(0,10) > f.to) return false;
+        if (f.q && !`${l.user} ${l.event} ${l.target} ${l.details}`.toLowerCase().includes(f.q.toLowerCase())) return false;
+        return true;
+      });
+      const rows = filtered.map(l => `
+        <tr>
+          <td style="white-space:nowrap;"><code>${esc(l.ts)}</code></td>
+          <td><strong>${esc(l.user)}</strong></td>
+          <td>${esc(l.role)}</td>
+          <td><code>${esc(l.event)}</code></td>
+          <td>${esc(l.target)}</td>
+          <td><span class="badge ${l.outcome === 'success' ? 'badge-active' : 'badge-disabled'}">${l.outcome}</span></td>
+          <td>${esc(l.details)}</td>
+        </tr>`).join('') || '<tr><td colspan="7" class="text-center" style="padding:18px;color:#6b7280;">No matching audit events.</td></tr>';
+
+      return `
+        <div class="card">
+          <div class="alert alert-info">Append-only audit trail (synthetic demo data). Records cannot be edited or deleted. Passwords, hashes, recovery codes, and session secrets are never logged.</div>
+          <div class="filters-row">
+            <div class="field"><label>From</label><input class="input" type="date" id="audFrom" value="${esc(f.from)}" /></div>
+            <div class="field"><label>To</label><input class="input" type="date" id="audTo" value="${esc(f.to)}" /></div>
+            <div class="field"><label>User</label><select class="select" id="audUser"><option value="all">All Users</option>${users.map(u => `<option value="${u}" ${f.user===u?'selected':''}>${u}</option>`).join('')}</select></div>
+            <div class="field"><label>Event Type</label><select class="select" id="audEvent"><option value="all">All Events</option>${events.map(e => `<option value="${e}" ${f.event===e?'selected':''}>${e}</option>`).join('')}</select></div>
+            <div class="field"><label>Outcome</label><select class="select" id="audOutcome"><option value="all" ${f.outcome==='all'?'selected':''}>All</option><option value="success" ${f.outcome==='success'?'selected':''}>Success</option><option value="failure" ${f.outcome==='failure'?'selected':''}>Failure</option></select></div>
+            <div class="field"><label>Search</label><input class="input" type="search" id="audQ" placeholder="Search details..." value="${esc(f.q)}" /></div>
+            <button type="button" class="btn btn-sm" id="clearAuditBtn" style="height:34px;">Clear</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Timestamp</th><th>User</th><th>Role</th><th>Event Type</th><th>Target</th><th>Outcome</th><th>Details</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+          </div>
+          <div style="font-size:11px;color:#6b7280;">Showing ${filtered.length} of ${state.auditLogs.length} synthetic events</div>
+        </div>`;
+    }
+
+    function renderMyPasswordTab(user) {
+      return `
+        <div class="card" style="max-width:480px;">
+          <div style="font-weight:800;">Change Own Password — ${esc(user.displayName)}</div>
+          <div id="myPwMsg"></div>
+          <form id="myPwForm" style="display:flex;flex-direction:column;gap:10px;">
+            <div class="field">
+              <label for="curPw">Current Password</label>
+              <div class="input-group">
+                <input class="input" id="curPw" type="password" placeholder="Current password (demo: any non-empty)" />
+                <button type="button" class="pw-toggle" data-toggle-pw="curPw">Show</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="newPw">New Password (min 10 characters)</label>
+              <div class="input-group">
+                <input class="input" id="newPw" type="password" placeholder="At least 10 characters" />
+                <button type="button" class="pw-toggle" data-toggle-pw="newPw">Show</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="newPw2">Confirm New Password</label>
+              <div class="input-group">
+                <input class="input" id="newPw2" type="password" placeholder="Re-enter new password" />
+                <button type="button" class="pw-toggle" data-toggle-pw="newPw2">Show</button>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary" style="align-self:flex-start;">Update Password (Demo)</button>
+          </form>
+        </div>`;
+    }
+
+    function renderLockOverlay() {
+      const host = document.getElementById('lockHost');
+      if (!state.isLockedOverlay) { host.innerHTML = ''; return; }
+      const u = getCurrentUser() || state.users[0];
+      host.innerHTML = `
+        <div class="lock-backdrop" role="dialog" aria-modal="true" aria-label="Screen locked">
+          <div class="auth-card">
+            <div class="auth-card-header">
+              <span class="af-mark">🔒</span>
+              <div>
+                <h2 class="auth-card-title">Session Locked</h2>
+                <p class="auth-card-sub">${esc(u.displayName)} (${esc(u.role.toUpperCase())}) · Enter password to resume</p>
+              </div>
+            </div>
+            <form class="auth-card-body" id="unlockForm">
+              ${state.lockError ? `<div class="alert alert-danger">${esc(state.lockError)}</div>` : ''}
+              <div class="field">
+                <label for="unlockPw">Password (demo: any password except "wrong")</label>
+                <div class="input-group">
+                  <input class="input" id="unlockPw" type="password" autofocus placeholder="Enter your password" />
+                  <button type="button" class="pw-toggle" data-toggle-pw="unlockPw">Show</button>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:space-between;gap:8px;">
+                <button type="button" class="btn btn-danger" id="lockLogoutBtn">Sign Out / Switch User</button>
+                <button type="submit" class="btn btn-primary">Unlock Session</button>
+              </div>
+            </form>
+          </div>
+        </div>`;
+    }
+
+    // Modals (Screens 8, 9, 11)
+    function openModal(html) {
+      document.getElementById('modalHost').innerHTML = `<div class="modal-backdrop" role="dialog" aria-modal="true">${html}</div>`;
+      bindPasswordToggles();
+    }
+    function closeModal() { document.getElementById('modalHost').innerHTML = ''; }
+
+    function openCreateUserModal() {
+      openModal(`
+        <div class="auth-card wide">
+          <div class="auth-card-header">
+            <span class="af-mark">+</span>
+            <div><h2 class="auth-card-title">Create Salesman Account</h2><p class="auth-card-sub">Screen 08 — Assign safe default read-only permissions</p></div>
+          </div>
+          <form class="auth-card-body" id="createUserForm">
+            <div id="createUserErr"></div>
+            <div class="grid-2">
+              <div class="field"><label for="cuName">Full Display Name</label><input class="input" id="cuName" placeholder="e.g. Saad Khan" /></div>
+              <div class="field"><label for="cuUsername">Username</label><input class="input" id="cuUsername" placeholder="e.g. saad.sales" /></div>
+            </div>
+            <div class="grid-2">
+              <div class="field"><label for="cuPw">Temporary Password (≥10 chars)</label><div class="input-group"><input class="input" id="cuPw" type="password" /><button type="button" class="pw-toggle" data-toggle-pw="cuPw">Show</button></div></div>
+              <div class="field"><label for="cuPw2">Confirm Temporary Password</label><div class="input-group"><input class="input" id="cuPw2" type="password" /><button type="button" class="pw-toggle" data-toggle-pw="cuPw2">Show</button></div></div>
+            </div>
+            <label style="font-size:12px;display:flex;align-items:center;gap:6px;"><input type="checkbox" checked disabled /> User must change password on first login (enforced).</label>
+            <div class="alert alert-info">Initial permissions: <code>dashboard.view, catalog.view, stock.view</code></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+              <button type="submit" class="btn btn-primary">Create Salesman</button>
+            </div>
+          </form>
+        </div>`);
+      document.getElementById('cancelModalBtn').onclick = closeModal;
+      document.getElementById('createUserForm').onsubmit = e => {
+        e.preventDefault();
+        const name = document.getElementById('cuName').value.trim();
+        const uname = document.getElementById('cuUsername').value.trim().toLowerCase();
+        const pw = document.getElementById('cuPw').value;
+        const pw2 = document.getElementById('cuPw2').value;
+        const err = document.getElementById('createUserErr');
+        if (!name || !uname) { err.innerHTML = '<div class="alert alert-danger">Display name and username are required.</div>'; return; }
+        if (state.users.some(u => u.username.toLowerCase() === uname)) { err.innerHTML = '<div class="alert alert-danger">Username already exists.</div>'; return; }
+        if (pw.length < 10) { err.innerHTML = '<div class="alert alert-danger">Temporary password must be at least 10 characters.</div>'; return; }
+        if (pw !== pw2) { err.innerHTML = '<div class="alert alert-danger">Passwords do not match.</div>'; return; }
+        state.users.push({
+          id: 'u-' + Date.now(), displayName: name, username: uname, role: 'salesman',
+          status: 'active', mustChangePassword: true, lastLogin: 'Never',
+          createdAt: new Date().toISOString().slice(0,10), permissions: [...DEFAULT_SALESMAN_PERMS]
+        });
+        addAudit('user.created', `user:${uname}`, 'success', `Created Salesman ${name}`);
+        closeModal();
+        state.notice = `Created Salesman "${name}" (demo synthetic record).`;
+        render();
+      };
+    }
+
+    function openEditUserModal(userId) {
+      const u = state.users.find(x => x.id === userId);
+      if (!u) return;
+      openModal(`
+        <div class="auth-card">
+          <div class="auth-card-header">
+            <span class="af-mark">✎</span>
+            <div><h2 class="auth-card-title">Edit User</h2><p class="auth-card-sub">Screen 09 — Role: ${u.role.toUpperCase()} (read-only)</p></div>
+          </div>
+          <form class="auth-card-body" id="editUserForm">
+            <div class="field"><label for="euName">Display Name</label><input class="input" id="euName" value="${esc(u.displayName)}" /></div>
+            <div class="field"><label for="euUser">Username (immutable after creation)</label><input class="input" id="euUser" value="${esc(u.username)}" disabled title="Recommended policy: usernames are immutable to preserve audit traceability" /></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+              <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+          </form>
+        </div>`);
+      document.getElementById('cancelModalBtn').onclick = closeModal;
+      document.getElementById('editUserForm').onsubmit = e => {
+        e.preventDefault();
+        const name = document.getElementById('euName').value.trim();
+        if (!name) return;
+        u.displayName = name;
+        addAudit('user.updated', `user:${u.id}`, 'success', `Updated display name to ${name}`);
+        closeModal();
+        state.notice = `Updated user "${u.displayName}".`;
+        render();
+      };
+    }
+
+    function openToggleUserModal(userId) {
+      const u = state.users.find(x => x.id === userId);
+      if (!u || u.role === 'owner') return;
+      const deactivating = u.status !== 'disabled';
+      openModal(`
+        <div class="auth-card">
+          <div class="auth-card-header">
+            <span class="af-mark" style="background:${deactivating ? '#dc2626' : '#20a168'};">${deactivating ? '!' : '✓'}</span>
+            <div><h2 class="auth-card-title">${deactivating ? 'Deactivate' : 'Reactivate'} Account</h2><p class="auth-card-sub">${esc(u.displayName)} (${esc(u.username)})</p></div>
+          </div>
+          <div class="auth-card-body">
+            <div class="alert ${deactivating ? 'alert-danger' : 'alert-success'}">
+              ${deactivating
+                ? 'Deactivating this account immediately ends any active session and blocks sign-in. All historical business records and audit logs remain preserved.'
+                : 'Reactivating this account allows the user to sign in again with their assigned permissions.'}
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+              <button type="button" class="btn ${deactivating ? 'btn-danger' : 'btn-primary'}" id="confirmToggleBtn">
+                Confirm ${deactivating ? 'Deactivate' : 'Reactivate'}
+              </button>
+            </div>
+          </div>
+        </div>`);
+      document.getElementById('cancelModalBtn').onclick = closeModal;
+      document.getElementById('confirmToggleBtn').onclick = () => {
+        u.status = deactivating ? 'disabled' : 'active';
+        addAudit(deactivating ? 'user.deactivated' : 'user.reactivated', `user:${u.id}`, 'success', `${deactivating ? 'Deactivated' : 'Reactivated'} ${u.username}`);
+        closeModal();
+        state.notice = `${u.displayName} ${deactivating ? 'deactivated' : 'reactivated'}.`;
+        render();
+      };
+    }
+
+    function openResetPwModal(userId) {
+      const u = state.users.find(x => x.id === userId);
+      if (!u || u.role === 'owner') return;
+      openModal(`
+        <div class="auth-card">
+          <div class="auth-card-header">
+            <span class="af-mark">🔑</span>
+            <div><h2 class="auth-card-title">Reset Salesman Password</h2><p class="auth-card-sub">Screen 11 — ${esc(u.displayName)}</p></div>
+          </div>
+          <form class="auth-card-body" id="resetPwForm">
+            <div id="resetErr"></div>
+            <div class="alert alert-warn">Existing password cannot be viewed. User will be forced to change this temporary password at next login.</div>
+            <div class="field"><label for="rpPw">New Temporary Password (≥10 chars)</label><div class="input-group"><input class="input" id="rpPw" type="password" /><button type="button" class="pw-toggle" data-toggle-pw="rpPw">Show</button></div></div>
+            <div class="field"><label for="rpPw2">Confirm Temporary Password</label><div class="input-group"><input class="input" id="rpPw2" type="password" /><button type="button" class="pw-toggle" data-toggle-pw="rpPw2">Show</button></div></div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+              <button type="submit" class="btn btn-primary">Confirm Reset</button>
+            </div>
+          </form>
+        </div>`);
+      document.getElementById('cancelModalBtn').onclick = closeModal;
+      document.getElementById('resetPwForm').onsubmit = e => {
+        e.preventDefault();
+        const p1 = document.getElementById('rpPw').value;
+        const p2 = document.getElementById('rpPw2').value;
+        const err = document.getElementById('resetErr');
+        if (p1.length < 10 || p1 !== p2) { err.innerHTML = '<div class="alert alert-danger">Enter matching passwords of at least 10 characters.</div>'; return; }
+        u.mustChangePassword = true;
+        if (u.status === 'locked') u.status = 'active';
+        addAudit('password.reset', `user:${u.id}`, 'success', `Owner reset password for ${u.username}`);
+        closeModal();
+        state.notice = `Password reset for ${u.displayName}. Change required on next login.`;
+        render();
+      };
+    }
+
+    // =========================================================================
+    // EVENT BINDING
+    // =========================================================================
+    function bindPasswordToggles() {
+      document.querySelectorAll('[data-toggle-pw]').forEach(btn => {
+        btn.onclick = () => {
+          const inp = document.getElementById(btn.dataset.togglePw);
+          if (!inp) return;
+          const showing = inp.type === 'text';
+          inp.type = showing ? 'password' : 'text';
+          btn.textContent = showing ? 'Show' : 'Hide';
+        };
+      });
+    }
+
+    function bindEvents() {
+      bindPasswordToggles();
+
+      // Login
+      const loginForm = document.getElementById('loginForm');
+      if (loginForm) {
+        loginForm.onsubmit = e => {
+          e.preventDefault();
+          const uname = document.getElementById('loginUser').value.trim().toLowerCase();
+          const pw = document.getElementById('loginPw').value;
+          if (!uname || !pw) {
+            state.loginErrorType = 'invalid';
+            state.loginError = 'Please enter both username and password.';
+            render(); return;
+          }
+          const found = state.users.find(u => u.username.toLowerCase() === uname);
+          if (found && found.status === 'disabled') {
+            state.loginErrorType = 'invalid';
+            state.loginError = 'Invalid username or password. Please try again.';
+            addAudit('auth.login.failure', `user:${found.id}`, 'failure', 'Deactivated account rejected (generic message shown)');
+            render(); return;
+          }
+          if (found && found.status === 'locked') {
+            state.loginErrorType = 'locked';
+            state.loginError = 'Account temporarily locked due to 5 consecutive failed attempts. Try again in 15:00.';
+            render(); return;
+          }
+          if (!found) {
+            state.failedAttempts++;
+            if (state.failedAttempts >= state.security.maxAttempts) {
+              state.loginErrorType = 'locked';
+              state.loginError = 'Account temporarily locked due to 5 consecutive failed attempts. Try again in 15:00.';
+            } else {
+              state.loginErrorType = 'invalid';
+              state.loginError = 'Invalid username or password. Please try again.';
+            }
+            render(); return;
+          }
+          state.failedAttempts = 0;
+          state.loginError = ''; state.loginErrorType = '';
+          state.currentUserId = found.id;
+          state.activeTile = 'dashboard';
+          state.notice = '';
+          state.screen = 'shell';
+          addAudit('auth.login.success', 'session', 'success', `Demo login as ${found.username}`);
+          render();
+        };
+        document.getElementById('simInvalidBtn').onclick = () => {
+          state.failedAttempts = Math.min(state.failedAttempts + 1, 4);
+          state.loginErrorType = 'invalid';
+          state.loginError = 'Invalid username or password. Please try again.';
+          render();
+        };
+        document.getElementById('simDisabledBtn').onclick = () => {
+          state.loginErrorType = 'disabled';
+          state.loginError = 'This account has been deactivated. Contact the Owner.';
+          render();
+        };
+        document.getElementById('simLockedBtn').onclick = () => {
+          state.failedAttempts = 5;
+          state.loginErrorType = 'locked';
+          state.loginError = 'Account temporarily locked due to 5 consecutive failed attempts. Try again in 15:00.';
+          render();
+        };
+        document.getElementById('clearLoginErrBtn').onclick = () => {
+          state.failedAttempts = 0; state.loginError = ''; state.loginErrorType = ''; render();
+        };
+      }
+
+      // Setup
+      const setupForm = document.getElementById('setupForm');
+      if (setupForm) {
+        const updateChecks = () => {
+          const n = document.getElementById('setupName').value.trim();
+          const u = document.getElementById('setupUser').value.trim();
+          const p1 = document.getElementById('setupPw').value;
+          const p2 = document.getElementById('setupPw2').value;
+          const setChk = (id, ok, txt) => {
+            const el = document.getElementById(id);
+            el.className = ok ? 'ok' : 'no';
+            el.textContent = (ok ? '✓ ' : '○ ') + txt;
+          };
+          setChk('chkLen', p1.length >= 10, 'Minimum 10 characters');
+          setChk('chkMatch', p1.length > 0 && p1 === p2, 'Passwords match');
+          setChk('chkUser', Boolean(n && u), 'Valid display name & username');
+        };
+        ['setupName','setupUser','setupPw','setupPw2'].forEach(id => {
+          document.getElementById(id).oninput = updateChecks;
+        });
+        document.getElementById('backToLoginBtn').onclick = () => { state.screen = 'login'; render(); };
+        setupForm.onsubmit = e => {
+          e.preventDefault();
+          const n = document.getElementById('setupName').value.trim();
+          const u = document.getElementById('setupUser').value.trim();
+          const p1 = document.getElementById('setupPw').value;
+          const p2 = document.getElementById('setupPw2').value;
+          if (!n || !u || p1.length < 10 || p1 !== p2) {
+            document.getElementById('setupError').innerHTML = '<div class="alert alert-danger">Complete all fields with matching passwords of at least 10 characters.</div>';
+            return;
+          }
+          state.setupDraft.fullName = n;
+          state.setupDraft.username = u;
+          state.screen = 'setup-done';
+          render();
+        };
+      }
+
+      // Setup Done
+      const ack = document.getElementById('ackRecoveryChk');
+      if (ack) {
+        const proceed = document.getElementById('proceedLoginBtn');
+        ack.onchange = () => { proceed.disabled = !ack.checked; };
+        document.getElementById('copyCodeBtn').onclick = () => {
+          navigator.clipboard?.writeText(state.setupDraft.recoveryCode).catch(() => {});
+          document.getElementById('copyCodeBtn').textContent = 'Copied (Demo)!';
+        };
+        proceed.onclick = () => { state.screen = 'login'; render(); };
+      }
+
+      // Shell actions
+      document.querySelectorAll('[data-tile]').forEach(btn => {
+        btn.onclick = () => {
+          const tileId = btn.dataset.tile;
+          const user = getCurrentUser();
+          const tile = RIBBON_TILES.find(t => t.id === tileId);
+          if (!canAccessTile(user, tile)) {
+            state.notice = `Access Restricted: "${tile.title}" requires Owner permission.`;
+            addAudit('authz.denied', tileId, 'failure', `Salesman blocked from ${tile.title}`);
+            render(); return;
+          }
+          state.notice = '';
+          state.activeTile = tileId;
+          if (tileId === 'system-settings' && user.role !== 'owner') state.activeSettingsTab = 'my-password';
+          render();
+        };
+      });
+      const lockBtn = document.getElementById('lockNowBtn');
+      if (lockBtn) lockBtn.onclick = () => { state.lockError = ''; state.isLockedOverlay = true; addAudit('auth.session.lock', 'session', 'success', 'Manual screen lock'); render(); };
+      const logoutBtn = document.getElementById('logoutBtn');
+      if (logoutBtn) logoutBtn.onclick = () => { addAudit('auth.logout', 'session', 'success', 'User logged out'); state.currentUserId = null; state.isLockedOverlay = false; state.screen = 'login'; render(); };
+
+      const swO = document.getElementById('switchOwnerPreview');
+      if (swO) swO.onclick = () => { state.currentUserId = 'u-owner'; state.notice = ''; render(); };
+      const swS = document.getElementById('switchSalesmanPreview');
+      if (swS) swS.onclick = () => { state.currentUserId = 'u-sales-1'; state.notice = ''; render(); };
+
+      // Settings Subtabs
+      document.querySelectorAll('[data-stab]').forEach(b => {
+        b.onclick = () => { state.activeSettingsTab = b.dataset.stab; state.notice = ''; render(); };
+      });
+
+      // Users Tab buttons
+      const openCreate = document.getElementById('openCreateUserBtn');
+      if (openCreate) openCreate.onclick = openCreateUserModal;
+      document.querySelectorAll('[data-edit-user]').forEach(b => b.onclick = () => openEditUserModal(b.dataset.editUser));
+      document.querySelectorAll('[data-toggle-user]').forEach(b => b.onclick = () => openToggleUserModal(b.dataset.toggleUser));
+      document.querySelectorAll('[data-reset-user]').forEach(b => b.onclick = () => openResetPwModal(b.dataset.resetUser));
+      document.querySelectorAll('[data-perms-user]').forEach(b => b.onclick = () => {
+        state.selectedPermUserId = b.dataset.permsUser;
+        state.activeSettingsTab = 'permissions';
+        render();
+      });
+
+      // Permissions Tab
+      const permSel = document.getElementById('permUserSel');
+      if (permSel) {
+        permSel.onchange = () => { state.selectedPermUserId = permSel.value; render(); };
+        document.querySelectorAll('[data-perm-key]').forEach(chk => {
+          chk.onchange = () => {
+            const u = state.users.find(x => x.id === state.selectedPermUserId);
+            const key = chk.dataset.permKey;
+            if (chk.checked) { if (!u.permissions.includes(key)) u.permissions.push(key); }
+            else u.permissions = u.permissions.filter(k => k !== key);
+            document.getElementById('permSummaryBox').innerHTML = `Granted permissions (<strong>${u.permissions.length}</strong>): <code>${esc(u.permissions.join(', ') || 'none')}</code>`;
+          };
+        });
+        document.getElementById('resetDefaultPermsBtn').onclick = () => {
+          const u = state.users.find(x => x.id === state.selectedPermUserId);
+          u.permissions = [...DEFAULT_SALESMAN_PERMS];
+          render();
+        };
+        document.getElementById('savePermsBtn').onclick = () => {
+          const u = state.users.find(x => x.id === state.selectedPermUserId);
+          addAudit('permission.updated', `user:${u.id}`, 'success', `Updated permissions (${u.permissions.length} keys)`);
+          state.notice = `Permissions saved for ${u.displayName} (demo state).`;
+          render();
+        };
+      }
+
+      // Security Settings
+      const saveSec = document.getElementById('saveSecurityBtn');
+      if (saveSec) saveSec.onclick = () => {
+        state.security.timeoutMinutes = Number(document.getElementById('timeoutSel').value);
+        addAudit('security.settings.updated', 'security_settings', 'success', `Inactivity timeout set to ${state.security.timeoutMinutes} min`);
+        state.notice = `Inactivity timeout updated to ${state.security.timeoutMinutes} minutes (demo).`;
+        render();
+      };
+
+      // Audit Filters
+      ['audFrom','audTo','audUser','audEvent','audOutcome','audQ'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const map = { audFrom:'from', audTo:'to', audUser:'user', audEvent:'event', audOutcome:'outcome', audQ:'q' };
+        el.oninput = el.onchange = () => { state.auditFilters[map[id]] = el.value; render(); };
+      });
+      const clrAud = document.getElementById('clearAuditBtn');
+      if (clrAud) clrAud.onclick = () => { state.auditFilters = { from:'', to:'', user:'all', event:'all', outcome:'all', q:'' }; render(); };
+
+      // My Password Form
+      const myPwForm = document.getElementById('myPwForm');
+      if (myPwForm) myPwForm.onsubmit = e => {
+        e.preventDefault();
+        const cur = document.getElementById('curPw').value;
+        const n1 = document.getElementById('newPw').value;
+        const n2 = document.getElementById('newPw2').value;
+        const box = document.getElementById('myPwMsg');
+        if (!cur) { box.innerHTML = '<div class="alert alert-danger">Enter your current password.</div>'; return; }
+        if (n1.length < 10 || n1 !== n2) { box.innerHTML = '<div class="alert alert-danger">New passwords must match and be at least 10 characters.</div>'; return; }
+        addAudit('password.changed', 'self', 'success', 'User changed own password (demo)');
+        box.innerHTML = '<div class="alert alert-success">Password updated successfully (simulated demo only).</div>';
+        myPwForm.reset();
+      };
+
+      // Lock Overlay
+      const unlockForm = document.getElementById('unlockForm');
+      if (unlockForm) {
+        unlockForm.onsubmit = e => {
+          e.preventDefault();
+          const pw = document.getElementById('unlockPw').value;
+          if (!pw || pw === 'wrong') {
+            state.lockError = 'Incorrect password. Please try again.';
+            renderLockOverlay();
+            bindEvents();
+            return;
+          }
+          state.isLockedOverlay = false; state.lockError = '';
+          addAudit('auth.session.unlock', 'session', 'success', 'Session unlocked');
+          render();
+        };
+        document.getElementById('lockLogoutBtn').onclick = () => {
+          addAudit('auth.logout', 'session', 'success', 'Signed out from lock screen');
+          state.isLockedOverlay = false; state.currentUserId = null; state.screen = 'login'; render();
+        };
+      }
+    }
+
+    // Demo quick-jump bar
+    document.querySelectorAll('[data-jump]').forEach(btn => {
+      btn.onclick = () => {
+        const j = btn.dataset.jump;
+        state.isLockedOverlay = false; state.notice = ''; state.loginError = ''; state.loginErrorType = '';
+        closeModal();
+        if (j === 'login') state.screen = 'login';
+        else if (j === 'setup') state.screen = 'setup';
+        else if (j === 'setup-done') state.screen = 'setup-done';
+        else if (j === 'login-locked') { state.screen = 'login'; state.failedAttempts = 5; state.loginErrorType = 'locked'; state.loginError = 'Account temporarily locked due to 5 consecutive failed attempts. Try again in 15:00.'; }
+        else if (j === 'owner-shell') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'dashboard'; }
+        else if (j === 'salesman-shell') { state.currentUserId = 'u-sales-1'; state.screen = 'shell'; state.activeTile = 'dashboard'; }
+        else if (j === 'users') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'users'; }
+        else if (j === 'create-user') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'users'; render(); openCreateUserModal(); return; }
+        else if (j === 'permissions') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'permissions'; }
+        else if (j === 'my-password') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'my-password'; }
+        else if (j === 'lock') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.isLockedOverlay = true; }
+        else if (j === 'security') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'security'; }
+        else if (j === 'audit') { state.currentUserId = 'u-owner'; state.screen = 'shell'; state.activeTile = 'system-settings'; state.activeSettingsTab = 'audit'; }
+        render();
+      };
+    });
+
+    document.getElementById('rtlToggleBtn').onclick = () => {
+      state.dir = state.dir === 'ltr' ? 'rtl' : 'ltr';
+      render();
+    };
+
+    render();
+  </script>
+</body>
+</html>
