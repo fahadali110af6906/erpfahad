@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TitleBar from './components/TitleBar.vue'
 import MenuBar from './components/MenuBar.vue'
 import RibbonNav from './components/RibbonNav.vue'
@@ -9,15 +9,33 @@ import PlannedModuleView from './components/PlannedModuleView.vue'
 import StockInventoryHub from './components/inventory/StockInventoryHub.vue'
 import SizeMatrixView from './components/inventory/SizeMatrixView.vue'
 import FactoryPurchaseHub from './components/purchase/FactoryPurchaseHub.vue'
+import SystemSettingsHub from './components/settings/SystemSettingsHub.vue'
+import AuthGate from './components/auth/AuthGate.vue'
+import LockOverlay from './components/auth/LockOverlay.vue'
 import StatusBar from './components/StatusBar.vue'
 import { useAppStore } from './stores/appStore'
+import { useAuthStore } from './stores/authStore'
 import { useCatalogStore } from './stores/catalogStore'
 import type { AppInfo } from '../../preload/index.d'
 
 const store = useAppStore()
+const authStore = useAuthStore()
 const catalogStore = useCatalogStore()
 const appInfo = ref<AppInfo | null>(null)
 let cleanupMaximize: (() => void) | undefined
+
+function onUserActivity(): void {
+  authStore.sendHeartbeat()
+}
+
+watch(
+  () => [authStore.isAuthenticated, authStore.mustChangePassword, authStore.isLocked] as const,
+  async ([isAuth, mustChange, locked]) => {
+    if (isAuth && !mustChange && !locked && authStore.hasPermission('catalog.view')) {
+      await catalogStore.refreshStats()
+    }
+  }
+)
 
 onMounted(async () => {
   if (window.afErp) {
@@ -26,31 +44,59 @@ onMounted(async () => {
       store.setMaximized(max)
     })
     appInfo.value = await window.afErp.getAppInfo()
-    await catalogStore.refreshStats()
+    await authStore.initialize()
+    if (
+      authStore.isAuthenticated &&
+      !authStore.mustChangePassword &&
+      !authStore.isLocked &&
+      authStore.hasPermission('catalog.view')
+    ) {
+      await catalogStore.refreshStats()
+    }
+  } else {
+    authStore.initialized = true
   }
+  window.addEventListener('pointerdown', onUserActivity, { passive: true })
+  window.addEventListener('keydown', onUserActivity, { passive: true })
 })
 
 onBeforeUnmount(() => {
   cleanupMaximize?.()
+  authStore.dispose()
+  window.removeEventListener('pointerdown', onUserActivity)
+  window.removeEventListener('keydown', onUserActivity)
 })
 </script>
 
 <template>
   <div class="erp-shell" :dir="store.direction">
     <TitleBar />
-    <MenuBar />
-    <RibbonNav />
-    <BrandUtilityBar />
 
-    <main class="workspace">
-      <DashboardView v-if="store.activeModuleId === 'dashboard'" />
-      <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
-      <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
-      <FactoryPurchaseHub v-else-if="store.activeModuleId === 'factory-purchase'" />
-      <PlannedModuleView v-else />
-    </main>
+    <!-- Pre-shell Auth Gate: ERP shell is NOT accessible before authentication -->
+    <template v-if="!authStore.isAuthenticated || authStore.mustChangePassword">
+      <AuthGate />
+      <StatusBar />
+    </template>
 
-    <StatusBar />
+    <!-- Authenticated ERP Shell (exact 12-tile horizontal ribbon preserved) -->
+    <template v-else>
+      <MenuBar />
+      <RibbonNav />
+      <BrandUtilityBar />
+
+      <main class="workspace">
+        <DashboardView v-if="store.activeModuleId === 'dashboard'" />
+        <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
+        <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
+        <FactoryPurchaseHub v-else-if="store.activeModuleId === 'factory-purchase'" />
+        <SystemSettingsHub v-else-if="store.activeModuleId === 'system-settings'" />
+        <PlannedModuleView v-else />
+      </main>
+
+      <StatusBar />
+
+      <LockOverlay v-if="authStore.isLocked" />
+    </template>
 
     <div v-if="store.noticeMessage" class="notice-toast" role="status">
       {{ store.noticeMessage }}

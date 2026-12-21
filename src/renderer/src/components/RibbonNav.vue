@@ -14,10 +14,20 @@ import {
   Users,
   Settings
 } from 'lucide-vue-next'
-import { RIBBON_TILES } from '../data/demoData'
+import { RIBBON_TILES, type RibbonTileDef } from '../data/demoData'
 import { useAppStore } from '../stores/appStore'
+import { useAuthStore } from '../stores/authStore'
 
 const store = useAppStore()
+const authStore = useAuthStore()
+
+function onTileClick(tile: RibbonTileDef): void {
+  if (!authStore.canAccessModule(tile.id)) {
+    store.showNotice(`Access Restricted: "${tile.title}" requires Owner permission.`)
+    return
+  }
+  store.navigateTo(tile.id)
+}
 
 const iconMap: Record<string, Component> = {
   Home,
@@ -44,11 +54,12 @@ const iconMap: Record<string, Component> = {
       class="ribbon-tile"
       :class="{ active: store.activeModuleId === tile.id }"
       :style="{
-        background: `linear-gradient(180deg, ${tile.gradientStart} 0%, ${tile.gradientEnd} 100%)`
+        background: `linear-gradient(180deg, ${tile.gradientStart} 0%, ${tile.gradientEnd} 100%)`,
+        opacity: authStore.canAccessModule(tile.id) ? 1 : 0.6
       }"
-      :title="`${tile.title} — ${tile.mappedScreen}`"
+      :title="authStore.canAccessModule(tile.id) ? `${tile.title} — ${tile.mappedScreen}` : `${tile.title} — Requires Owner permission`"
       :aria-current="store.activeModuleId === tile.id ? 'page' : undefined"
-      @click="store.navigateTo(tile.id)"
+      @click="onTileClick(tile)"
     >
       <span class="ribbon-icon" aria-hidden="true">
         <component :is="iconMap[tile.iconName]" :size="20" :stroke-width="2.1" />

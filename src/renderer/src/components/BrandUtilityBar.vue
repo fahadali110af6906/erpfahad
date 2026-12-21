@@ -7,13 +7,17 @@ import {
   UserRound,
   Truck,
   Banknote,
-  Languages
+  Languages,
+  Lock,
+  LogOut
 } from 'lucide-vue-next'
 import afLogo from '../assets/af-logo.png'
 import { GODOWN_OPTIONS } from '../data/demoData'
 import { useAppStore } from '../stores/appStore'
+import { useAuthStore } from '../stores/authStore'
 
 const store = useAppStore()
+const authStore = useAuthStore()
 
 const formattedDate = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -133,16 +137,31 @@ function onQuickAction(label: string, target: Parameters<typeof store.navigateTo
 
         <span class="pill-meta">
           <UserRound :size="12" />
-          Admin - AF Shoes (Owner)
+          {{ authStore.session?.displayName ?? 'User' }}
+          ({{ authStore.session?.role === 'owner' ? 'Owner' : 'Salesman' }})
         </span>
 
-        <span
-          class="status-pill-shell"
-          title="Phase 03 runs as an offline desktop shell with synthetic demo data only"
+        <button
+          type="button"
+          class="pill-btn"
+          title="Lock session"
+          aria-label="Lock session"
+          @click="authStore.lock()"
         >
-          <span class="status-dot" aria-hidden="true"></span>
-          Offline Shell Ready
-        </span>
+          <Lock :size="12" />
+          Lock
+        </button>
+
+        <button
+          type="button"
+          class="pill-btn"
+          title="Sign out"
+          aria-label="Sign out"
+          @click="authStore.logout()"
+        >
+          <LogOut :size="12" />
+          Logout
+        </button>
       </div>
     </div>
   </section>
