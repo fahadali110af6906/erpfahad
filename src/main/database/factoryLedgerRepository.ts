@@ -2723,12 +2723,12 @@ export function reconcileFactoryLedger(
     issues.push({ severity: 'error', ...issue })
   }
 
-  // A1. Every confirmed inward batch has exactly 1 link, exact ledger entry & recomputed amount
+  // A1. Every confirmed inward batch has exact original stock tx, 1 link, exact ledger entry & recomputed amount
   const batches = db
     .prepare(
       factoryId
-        ? "SELECT id, batch_no, factory_id, purchase_id, location_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed' AND factory_id = ?"
-        : "SELECT id, batch_no, factory_id, purchase_id, location_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed'"
+        ? "SELECT id, batch_no, factory_id, purchase_id, location_id, stock_transaction_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed' AND factory_id = ?"
+        : "SELECT id, batch_no, factory_id, purchase_id, location_id, stock_transaction_id, total_received_pairs FROM inward_batches WHERE status = 'confirmed'"
     )
     .all(...(factoryId ? [factoryId] : [])) as Array<{
     id: number
@@ -2736,10 +2736,94 @@ export function reconcileFactoryLedger(
     factory_id: number
     purchase_id: number
     location_id: number
+    stock_transaction_id: number
     total_received_pairs: number
   }>
 
   for (const b of batches) {
+    // Verify original inward stock transaction header & grouped (design, color, location, size) lines
+    const origSt = db
+      .prepare('SELECT id, reference_no, movement_type, source_location_id, destination_location_id FROM stock_transactions WHERE id = ?')
+      .get(b.stock_transaction_id) as
+      | {
+          id: number
+          reference_no: string
+          movement_type: string
+          source_location_id: number | null
+          destination_location_id: number | null
+        }
+      | undefined
+    if (
+      !origSt ||
+      origSt.movement_type !== 'factory_purchase_inward' ||
+      origSt.source_location_id !== null ||
+      origSt.destination_location_id !== b.location_id ||
+      origSt.reference_no.toLowerCase() !== b.batch_no.toLowerCase()
+    ) {
+      pushErr({
+        code: 'INWARD_ORIG_STOCK_TX_MISMATCH',
+        message: `Inward batch "${b.batch_no}" original stock transaction #${b.stock_transaction_id} is missing or mismatched.`,
+        factoryId: b.factory_id,
+        purchaseId: b.purchase_id,
+        inwardBatchId: b.id
+      })
+    } else {
+      const expAgg = db
+        .prepare(
+          `SELECT bl.design_id, bl.color_id, bsq.size, SUM(bsq.received_pairs) AS qty
+           FROM inward_batch_lines bl
+           INNER JOIN inward_batch_size_quantities bsq ON bsq.batch_line_id = bl.id
+           WHERE bl.batch_id = ?
+           GROUP BY bl.design_id, bl.color_id, bsq.size
+           HAVING SUM(bsq.received_pairs) > 0`
+        )
+        .all(b.id) as Array<{ design_id: number; color_id: number; size: number; qty: number }>
+
+      const origLines = db
+        .prepare(
+          `SELECT design_id, color_id, location_id, size, delta_pairs
+           FROM stock_transaction_lines WHERE transaction_id = ?`
+        )
+        .all(origSt.id) as Array<{
+        design_id: number
+        color_id: number
+        location_id: number
+        size: number
+        delta_pairs: number
+      }>
+
+      const origMap = new Map<string, number>()
+      let origInvalid = false
+      for (const ol of origLines) {
+        if (ol.delta_pairs <= 0 || ol.location_id !== b.location_id) origInvalid = true
+        const key = `${ol.design_id}:${ol.color_id}:${ol.location_id}:${ol.size}`
+        origMap.set(key, (origMap.get(key) ?? 0) + ol.delta_pairs)
+      }
+      if (origInvalid || origMap.size !== expAgg.length) {
+        pushErr({
+          code: 'INWARD_ORIG_STOCK_LINES_MISMATCH',
+          message: `Inward batch "${b.batch_no}" original stock lines do not match received (design, color, location, size) totals.`,
+          factoryId: b.factory_id,
+          purchaseId: b.purchase_id,
+          inwardBatchId: b.id
+        })
+      } else {
+        for (const ea of expAgg) {
+          const key = `${ea.design_id}:${ea.color_id}:${b.location_id}:${ea.size}`
+          if (origMap.get(key) !== ea.qty) {
+            pushErr({
+              code: 'INWARD_ORIG_STOCK_LINES_MISMATCH',
+              message: `Inward batch "${b.batch_no}" original stock line mismatch for design #${ea.design_id}, color #${ea.color_id}, size ${ea.size}: stock=${origMap.get(key) ?? 0}, batch=${ea.qty}.`,
+              factoryId: b.factory_id,
+              purchaseId: b.purchase_id,
+              inwardBatchId: b.id
+            })
+            break
+          }
+        }
+      }
+    }
+
     const link = db
       .prepare('SELECT * FROM factory_inward_ledger_links WHERE inward_batch_id = ?')
       .get(b.id) as
@@ -3012,7 +3096,7 @@ export function reconcileFactoryLedger(
     }
   }
 
-  // C. Opening balance chains
+  // C. Opening balance chains, exact original/reversal ledger legs, cycle & active-count checks
   const obs = db
     .prepare(
       factoryId
@@ -3030,7 +3114,21 @@ export function reconcileFactoryLedger(
     advance_ledger_entry_id: number | null
   }>
 
+  const activeObByFactory = new Map<number, number>()
+  const obMap = new Map(obs.map((o) => [o.id, o]))
   for (const ob of obs) {
+    if (ob.status === 'active') {
+      const cnt = (activeObByFactory.get(ob.factory_id) ?? 0) + 1
+      activeObByFactory.set(ob.factory_id, cnt)
+      if (cnt > 1) {
+        pushErr({
+          code: 'MULTIPLE_ACTIVE_OPENING_BALANCES',
+          message: `Factory #${ob.factory_id} has more than one active opening balance.`,
+          factoryId: ob.factory_id,
+          openingBalanceId: ob.id
+        })
+      }
+    }
     if (ob.supersedes_opening_id) {
       const prev = db
         .prepare('SELECT factory_id, status FROM factory_opening_balances WHERE id = ?')
@@ -3043,31 +3141,93 @@ export function reconcileFactoryLedger(
           openingBalanceId: ob.id
         })
       }
-    }
-    if (ob.status === 'reversed') {
-      if (ob.payable_ledger_entry_id) {
-        const rev = db
-          .prepare('SELECT id FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
-          .get(ob.payable_ledger_entry_id)
-        if (!rev) {
+      // Cycle check along supersedes_opening_id
+      const visited = new Set<number>([ob.id])
+      let cur: number | null = ob.supersedes_opening_id
+      while (cur !== null) {
+        if (visited.has(cur)) {
           pushErr({
-            code: 'OPENING_PAYABLE_NOT_REVERSED',
-            message: `Reversed OB-${ob.id} is missing payable ledger reversal entry.`,
+            code: 'OPENING_CHAIN_CYCLE',
+            message: `Opening balance OB-${ob.id} contains a cycle in supersedes_opening_id.`,
             factoryId: ob.factory_id,
             openingBalanceId: ob.id
           })
+          break
+        }
+        visited.add(cur)
+        cur = obMap.get(cur)?.supersedes_opening_id ?? null
+      }
+    }
+    if (ob.payable_ledger_entry_id) {
+      const pe = db
+        .prepare('SELECT factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, purchase_id FROM factory_ledger_entries WHERE id = ?')
+        .get(ob.payable_ledger_entry_id) as
+        | { factory_id: number; source_type: string; source_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number; purchase_id: number | null }
+        | undefined
+      if (
+        !pe || pe.factory_id !== ob.factory_id || pe.source_type !== 'opening_balance' ||
+        pe.source_id !== ob.id || pe.entry_type !== 'opening_payable' ||
+        pe.bucket !== 'payable' || pe.direction !== 'credit' ||
+        pe.amount_paisa !== ob.opening_payable_paisa || pe.purchase_id !== null
+      ) {
+        pushErr({
+          code: 'OPENING_PAYABLE_LEDGER_MISMATCH',
+          message: `Opening balance OB-${ob.id} payable ledger entry #${ob.payable_ledger_entry_id} is missing or mismatched.`,
+          factoryId: ob.factory_id,
+          openingBalanceId: ob.id,
+          ledgerEntryId: ob.payable_ledger_entry_id
+        })
+      }
+      if (ob.status === 'reversed') {
+        const rev = db
+          .prepare('SELECT id, factory_id, bucket, direction, amount_paisa FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
+          .get(ob.payable_ledger_entry_id) as
+          | { id: number; factory_id: number; bucket: string; direction: string; amount_paisa: number }
+          | undefined
+        if (!rev || rev.factory_id !== ob.factory_id || rev.bucket !== 'payable' || rev.direction !== 'debit' || rev.amount_paisa !== ob.opening_payable_paisa) {
+          pushErr({
+            code: 'OPENING_PAYABLE_NOT_REVERSED',
+            message: `Reversed OB-${ob.id} is missing exact opposite payable reversal entry.`,
+            factoryId: ob.factory_id,
+            openingBalanceId: ob.id,
+            ledgerEntryId: ob.payable_ledger_entry_id
+          })
         }
       }
-      if (ob.advance_ledger_entry_id) {
+    }
+    if (ob.advance_ledger_entry_id) {
+      const ae = db
+        .prepare('SELECT factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, purchase_id FROM factory_ledger_entries WHERE id = ?')
+        .get(ob.advance_ledger_entry_id) as
+        | { factory_id: number; source_type: string; source_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number; purchase_id: number | null }
+        | undefined
+      if (
+        !ae || ae.factory_id !== ob.factory_id || ae.source_type !== 'opening_balance' ||
+        ae.source_id !== ob.id || ae.entry_type !== 'opening_advance' ||
+        ae.bucket !== 'advance' || ae.direction !== 'debit' ||
+        ae.amount_paisa !== ob.opening_advance_paisa || ae.purchase_id !== null
+      ) {
+        pushErr({
+          code: 'OPENING_ADVANCE_LEDGER_MISMATCH',
+          message: `Opening balance OB-${ob.id} advance ledger entry #${ob.advance_ledger_entry_id} is missing or mismatched.`,
+          factoryId: ob.factory_id,
+          openingBalanceId: ob.id,
+          ledgerEntryId: ob.advance_ledger_entry_id
+        })
+      }
+      if (ob.status === 'reversed') {
         const rev = db
-          .prepare('SELECT id FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
-          .get(ob.advance_ledger_entry_id)
-        if (!rev) {
+          .prepare('SELECT id, factory_id, bucket, direction, amount_paisa FROM factory_ledger_entries WHERE reversal_of_entry_id = ?')
+          .get(ob.advance_ledger_entry_id) as
+          | { id: number; factory_id: number; bucket: string; direction: string; amount_paisa: number }
+          | undefined
+        if (!rev || rev.factory_id !== ob.factory_id || rev.bucket !== 'advance' || rev.direction !== 'credit' || rev.amount_paisa !== ob.opening_advance_paisa) {
           pushErr({
             code: 'OPENING_ADVANCE_NOT_REVERSED',
-            message: `Reversed OB-${ob.id} is missing advance ledger reversal entry.`,
+            message: `Reversed OB-${ob.id} is missing exact opposite advance reversal entry.`,
             factoryId: ob.factory_id,
-            openingBalanceId: ob.id
+            openingBalanceId: ob.id,
+            ledgerEntryId: ob.advance_ledger_entry_id
           })
         }
       }
@@ -3094,6 +3254,73 @@ export function reconcileFactoryLedger(
   }>
 
   for (const adj of adjs) {
+    // Verify BOTH original ledger legs (payable debit + advance credit)
+    const adjPayLe = db
+      .prepare('SELECT factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, purchase_id FROM factory_ledger_entries WHERE id = ?')
+      .get(adj.payable_ledger_entry_id) as
+      | { factory_id: number; source_type: string; source_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number; purchase_id: number | null }
+      | undefined
+    if (
+      !adjPayLe || adjPayLe.factory_id !== adj.factory_id || adjPayLe.source_type !== 'advance_adjustment' ||
+      adjPayLe.source_id !== adj.id || adjPayLe.entry_type !== 'advance_adjustment' ||
+      adjPayLe.bucket !== 'payable' || adjPayLe.direction !== 'debit' ||
+      adjPayLe.amount_paisa !== adj.amount_paisa
+    ) {
+      pushErr({
+        code: 'ADV_ADJ_PAYABLE_LEG_MISMATCH',
+        message: `Advance adjustment "${adj.adjustment_no}" payable ledger leg #${adj.payable_ledger_entry_id} is missing or mismatched.`,
+        factoryId: adj.factory_id,
+        adjustmentId: adj.id,
+        ledgerEntryId: adj.payable_ledger_entry_id
+      })
+    }
+
+    const adjAdvLe = db
+      .prepare('SELECT factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, purchase_id FROM factory_ledger_entries WHERE id = ?')
+      .get(adj.advance_ledger_entry_id) as
+      | { factory_id: number; source_type: string; source_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number; purchase_id: number | null }
+      | undefined
+    if (
+      !adjAdvLe || adjAdvLe.factory_id !== adj.factory_id || adjAdvLe.source_type !== 'advance_adjustment' ||
+      adjAdvLe.source_id !== adj.id || adjAdvLe.entry_type !== 'advance_adjustment' ||
+      adjAdvLe.bucket !== 'advance' || adjAdvLe.direction !== 'credit' ||
+      adjAdvLe.amount_paisa !== adj.amount_paisa || adjAdvLe.purchase_id !== null
+    ) {
+      pushErr({
+        code: 'ADV_ADJ_ADVANCE_LEG_MISMATCH',
+        message: `Advance adjustment "${adj.adjustment_no}" advance ledger leg #${adj.advance_ledger_entry_id} is missing or mismatched.`,
+        factoryId: adj.factory_id,
+        adjustmentId: adj.id,
+        ledgerEntryId: adj.advance_ledger_entry_id
+      })
+    }
+
+    if (adj.status === 'reversed') {
+      const rp = adj.reversal_payable_entry_id
+        ? (db.prepare('SELECT factory_id, bucket, direction, amount_paisa, reversal_of_entry_id FROM factory_ledger_entries WHERE id = ?').get(adj.reversal_payable_entry_id) as
+            | { factory_id: number; bucket: string; direction: string; amount_paisa: number; reversal_of_entry_id: number | null }
+            | undefined)
+        : undefined
+      const ra = adj.reversal_advance_entry_id
+        ? (db.prepare('SELECT factory_id, bucket, direction, amount_paisa, reversal_of_entry_id FROM factory_ledger_entries WHERE id = ?').get(adj.reversal_advance_entry_id) as
+            | { factory_id: number; bucket: string; direction: string; amount_paisa: number; reversal_of_entry_id: number | null }
+            | undefined)
+        : undefined
+      if (
+        !rp || rp.reversal_of_entry_id !== adj.payable_ledger_entry_id || rp.factory_id !== adj.factory_id ||
+        rp.bucket !== 'payable' || rp.direction !== 'credit' || rp.amount_paisa !== adj.amount_paisa ||
+        !ra || ra.reversal_of_entry_id !== adj.advance_ledger_entry_id || ra.factory_id !== adj.factory_id ||
+        ra.bucket !== 'advance' || ra.direction !== 'debit' || ra.amount_paisa !== adj.amount_paisa
+      ) {
+        pushErr({
+          code: 'ADV_ADJ_REVERSAL_LEG_MISMATCH',
+          message: `Reversed advance adjustment "${adj.adjustment_no}" is missing exact opposite reversal ledger leg(s).`,
+          factoryId: adj.factory_id,
+          adjustmentId: adj.id
+        })
+      }
+    }
+
     const allocs = db
       .prepare('SELECT * FROM factory_advance_allocations WHERE adjustment_id = ?')
       .all(adj.id) as Array<{
@@ -3268,6 +3495,34 @@ export function reconcileFactoryLedger(
             chequeId: chq.id
           })
         }
+        if ((chq.status === 'bounced' || chq.status === 'cancelled') && p.ledger_entry_id !== null) {
+          pushErr({
+            code: 'BOUNCED_OR_CANCELLED_CHEQUE_HAS_LEDGER',
+            message: `Cheque #${chq.chequeNo} (${chq.status}) must not have a posted ledger entry.`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (chq.events.length === 0) {
+          pushErr({
+            code: 'MISSING_CHEQUE_EVENTS',
+            message: `Cheque #${chq.chequeNo} has no lifecycle events.`,
+            factoryId: p.factory_id,
+            chequeId: chq.id
+          })
+        } else {
+          const lastEv = chq.events[chq.events.length - 1]
+          const expectedLast = p.status === 'reversed' ? 'reversed' : chq.status
+          if (lastEv.toStatus !== expectedLast) {
+            pushErr({
+              code: 'CHEQUE_TERMINAL_EVENT_MISMATCH',
+              message: `Cheque #${chq.chequeNo} terminal event "${lastEv.toStatus}" disagrees with expected "${expectedLast}".`,
+              factoryId: p.factory_id,
+              chequeId: chq.id
+            })
+          }
+        }
         for (let i = 0; i < chq.events.length; i++) {
           const ev = chq.events[i]
           if (i === 0 && (ev.fromStatus !== null || ev.toStatus !== 'issued_pending')) {
@@ -3339,6 +3594,81 @@ export function reconcileFactoryLedger(
           deductionId: d.id
         })
       }
+      if (d.status === 'reversed') {
+        const rev = d.reversal_ledger_entry_id
+          ? (db.prepare('SELECT factory_id, bucket, direction, amount_paisa, reversal_of_entry_id FROM factory_ledger_entries WHERE id = ?').get(d.reversal_ledger_entry_id) as
+              | { factory_id: number; bucket: string; direction: string; amount_paisa: number; reversal_of_entry_id: number | null }
+              | undefined)
+          : undefined
+        if (!rev || rev.reversal_of_entry_id !== d.ledger_entry_id || rev.factory_id !== d.factory_id || rev.bucket !== 'payable' || rev.direction !== 'credit' || rev.amount_paisa !== d.amount_paisa) {
+          pushErr({
+            code: 'DEDUCTION_REVERSAL_LEDGER_MISSING_OR_MISMATCH',
+            message: `Reversed deduction "${d.deduction_no}" is missing exact opposite reversal ledger entry.`,
+            factoryId: d.factory_id,
+            deductionId: d.id
+          })
+        }
+      }
+    }
+  }
+
+  // F1b. Global ledger_reversal integrity audit (duplicates, self/chain reversal, factory/bucket/direction/amount)
+  const revEntries = db
+    .prepare(
+      factoryId
+        ? "SELECT * FROM factory_ledger_entries WHERE entry_type = 'reversal' AND factory_id = ?"
+        : "SELECT * FROM factory_ledger_entries WHERE entry_type = 'reversal'"
+    )
+    .all(...(factoryId ? [factoryId] : [])) as Array<{
+    id: number
+    entry_no: string
+    factory_id: number
+    bucket: string
+    direction: string
+    amount_paisa: number
+    source_id: number
+    reversal_of_entry_id: number | null
+  }>
+  const seenOrigRevs = new Set<number>()
+  for (const r of revEntries) {
+    if (!r.reversal_of_entry_id || r.source_id !== r.reversal_of_entry_id) {
+      pushErr({
+        code: 'INVALID_REVERSAL_REFERENCE',
+        message: `Reversal entry ${r.entry_no} has invalid reversal_of_entry_id/source_id linkage.`,
+        factoryId: r.factory_id,
+        ledgerEntryId: r.id
+      })
+      continue
+    }
+    if (seenOrigRevs.has(r.reversal_of_entry_id)) {
+      pushErr({
+        code: 'DUPLICATE_LEDGER_REVERSAL',
+        message: `Original ledger entry #${r.reversal_of_entry_id} has multiple reversal entries.`,
+        factoryId: r.factory_id,
+        ledgerEntryId: r.id
+      })
+    }
+    seenOrigRevs.add(r.reversal_of_entry_id)
+
+    const orig = db
+      .prepare('SELECT id, factory_id, entry_type, bucket, direction, amount_paisa FROM factory_ledger_entries WHERE id = ?')
+      .get(r.reversal_of_entry_id) as
+      | { id: number; factory_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number }
+      | undefined
+    if (
+      !orig ||
+      orig.entry_type === 'reversal' ||
+      orig.factory_id !== r.factory_id ||
+      orig.bucket !== r.bucket ||
+      orig.direction === r.direction ||
+      orig.amount_paisa !== r.amount_paisa
+    ) {
+      pushErr({
+        code: 'MISMATCHED_LEDGER_REVERSAL',
+        message: `Reversal entry ${r.entry_no} does not match original entry #${r.reversal_of_entry_id}.`,
+        factoryId: r.factory_id,
+        ledgerEntryId: r.id
+      })
     }
   }
 
