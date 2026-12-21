@@ -24,7 +24,7 @@ import {
   type SaveFactoryInput,
   type SavePurchaseInput
 } from '../../shared/purchase'
-import { requireOwnerRole } from '../services/authSession'
+import { requireOwnerRole, requirePermission } from '../services/authSession'
 import { postInwardBatchPayable } from './factoryLedgerRepository'
 
 // Ensure foreign_keys is temporarily OFF ONLY while Migration v3 rebuilds stock_transactions
@@ -472,7 +472,7 @@ export function createPurchaseDraft(
   db: Database.Database,
   rawInput: SavePurchaseInput
 ): PurchaseRecord {
-  const user = requireOwnerRole('Create Purchase Draft')
+  const user = requirePermission('purchase.draft.create', 'Create Purchase Draft')
   const input = SavePurchaseInputSchema.parse(rawInput)
 
   const dup = db
@@ -544,7 +544,7 @@ export function updatePurchaseDraft(
   purchaseId: number,
   rawInput: SavePurchaseInput
 ): PurchaseRecord {
-  requireOwnerRole('Edit Purchase Draft')
+  requirePermission('purchase.draft.edit', 'Edit Purchase Draft')
   const existing = db
     .prepare('SELECT id, status FROM purchases WHERE id = ?')
     .get(purchaseId) as { id: number; status: PurchaseStatus } | undefined

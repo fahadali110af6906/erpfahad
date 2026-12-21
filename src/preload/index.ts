@@ -95,6 +95,44 @@ const api: AfErpApi = {
     reconcile: (factoryId) => ipcRenderer.invoke('factory-ledger:reconcile', factoryId),
     exportPdf: (filter) => ipcRenderer.invoke('factory-ledger:export-pdf', filter),
     printStatement: (filter) => ipcRenderer.invoke('factory-ledger:print', filter)
+  },
+  auth: {
+    getBootstrapStatus: () => ipcRenderer.invoke('auth:bootstrap-status'),
+    setupOwner: (input) => ipcRenderer.invoke('auth:setup-owner', input),
+    login: (input) => ipcRenderer.invoke('auth:login', input),
+    me: () => ipcRenderer.invoke('auth:me'),
+    logout: () => ipcRenderer.invoke('auth:logout'),
+    lock: () => ipcRenderer.invoke('auth:lock'),
+    unlock: (password) => ipcRenderer.invoke('auth:unlock', { password }),
+    heartbeat: () => ipcRenderer.invoke('auth:heartbeat'),
+    changeOwnPassword: (input) => ipcRenderer.invoke('auth:change-own-password', input),
+    recoverOwner: (input) => ipcRenderer.invoke('auth:recover-owner', input),
+    rotateRecoveryCode: (currentPassword) =>
+      ipcRenderer.invoke('auth:rotate-recovery-code', currentPassword),
+    onLocked: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, reason: string) => {
+        callback(reason)
+      }
+      ipcRenderer.on('auth:locked', listener)
+      return () => {
+        ipcRenderer.removeListener('auth:locked', listener)
+      }
+    }
+  },
+  users: {
+    list: () => ipcRenderer.invoke('users:list'),
+    createSalesman: (input) => ipcRenderer.invoke('users:create-salesman', input),
+    updateDisplayName: (input) => ipcRenderer.invoke('users:update-display-name', input),
+    setActiveStatus: (input) => ipcRenderer.invoke('users:set-active-status', input),
+    resetPassword: (input) => ipcRenderer.invoke('users:reset-password', input),
+    setPermissions: (input) => ipcRenderer.invoke('users:set-permissions', input)
+  },
+  security: {
+    getSettings: () => ipcRenderer.invoke('security:get-settings'),
+    updateTimeout: (input) => ipcRenderer.invoke('security:update-timeout', input)
+  },
+  audit: {
+    list: (filter) => ipcRenderer.invoke('audit:list', filter)
   }
 }
 

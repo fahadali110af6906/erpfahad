@@ -331,6 +331,46 @@ export function commitSuccessfulLoginWithAudit(
   return tx.immediate()
 }
 
+export function listAllUsers(db: Database.Database): UserAuthRecord[] {
+  const rows = db
+    .prepare(
+      `SELECT id, username, display_name, role, password_hash, is_active,
+              must_change_password, failed_login_attempts, locked_until_utc,
+              last_login_at, password_changed_at, created_at, updated_at, created_by_user_id
+       FROM users
+       ORDER BY CASE WHEN role = 'owner' THEN 0 ELSE 1 END, created_at ASC`
+    )
+    .all() as RawUserRow[]
+  return rows.map(mapUserRow)
+}
+
+export function updateUserDisplayNameInDb(
+  db: Database.Database,
+  userId: string,
+  displayName: string
+): void {
+  const now = new Date().toISOString()
+  db.prepare(`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`).run(
+    displayName,
+    now,
+    userId
+  )
+}
+
+export function updateInactivityTimeoutInDb(
+  db: Database.Database,
+  timeoutMinutes: 5 | 10 | 15 | 30,
+  updatedByUserId: string
+): SecuritySettingsDto {
+  const now = new Date().toISOString()
+  db.prepare(
+    `UPDATE security_settings
+     SET inactivity_timeout_minutes = ?, updated_at = ?, updated_by_user_id = ?
+     WHERE id = 1`
+  ).run(timeoutMinutes, now, updatedByUserId)
+  return getSecuritySettings(db)
+}
+
 export function getSecuritySettings(db: Database.Database): SecuritySettingsDto {
   const row = db
     .prepare(

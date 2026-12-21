@@ -59,6 +59,59 @@ import type {
   SplitPaymentDraftInput,
   TransitionChequeInput
 } from '../shared/factoryLedger'
+import type {
+  AuditQueryFilter,
+  ChangeOwnPasswordInput,
+  CreateSalesmanInput,
+  LoginCredentialsInput,
+  OwnerBootstrapInput,
+  OwnerBootstrapResult,
+  PaginatedAuditResult,
+  PublicSessionDto,
+  PublicUserDto,
+  RecoverOwnerInput,
+  ResetSalesmanPasswordInput,
+  RotateRecoveryCodeResult,
+  SecuritySettingsDto,
+  SetSalesmanPermissionsInput,
+  SetUserActiveStatusInput,
+  UpdateSecuritySettingsInput,
+  UpdateUserDisplayNameInput,
+  UserWithPermissionsDto
+} from '../shared/auth'
+
+export interface AuthBridgeApi {
+  getBootstrapStatus: () => Promise<CatalogApiResult<{ needsOwnerSetup: boolean }>>
+  setupOwner: (input: OwnerBootstrapInput) => Promise<CatalogApiResult<OwnerBootstrapResult>>
+  login: (input: LoginCredentialsInput) => Promise<CatalogApiResult<PublicSessionDto>>
+  me: () => Promise<CatalogApiResult<PublicSessionDto | null>>
+  logout: () => Promise<CatalogApiResult<boolean>>
+  lock: () => Promise<CatalogApiResult<PublicSessionDto>>
+  unlock: (password: string) => Promise<CatalogApiResult<PublicSessionDto>>
+  heartbeat: () => Promise<CatalogApiResult<PublicSessionDto | null>>
+  changeOwnPassword: (input: ChangeOwnPasswordInput) => Promise<CatalogApiResult<PublicUserDto>>
+  recoverOwner: (input: RecoverOwnerInput) => Promise<CatalogApiResult<PublicUserDto>>
+  rotateRecoveryCode: (currentPassword: string) => Promise<CatalogApiResult<RotateRecoveryCodeResult>>
+  onLocked: (callback: (reason: string) => void) => () => void
+}
+
+export interface UsersBridgeApi {
+  list: () => Promise<CatalogApiResult<UserWithPermissionsDto[]>>
+  createSalesman: (input: CreateSalesmanInput) => Promise<CatalogApiResult<UserWithPermissionsDto>>
+  updateDisplayName: (input: UpdateUserDisplayNameInput) => Promise<CatalogApiResult<PublicUserDto>>
+  setActiveStatus: (input: SetUserActiveStatusInput) => Promise<CatalogApiResult<PublicUserDto>>
+  resetPassword: (input: ResetSalesmanPasswordInput) => Promise<CatalogApiResult<PublicUserDto>>
+  setPermissions: (input: SetSalesmanPermissionsInput) => Promise<CatalogApiResult<string[]>>
+}
+
+export interface SecurityBridgeApi {
+  getSettings: () => Promise<CatalogApiResult<SecuritySettingsDto>>
+  updateTimeout: (input: UpdateSecuritySettingsInput) => Promise<CatalogApiResult<SecuritySettingsDto>>
+}
+
+export interface AuditBridgeApi {
+  list: (filter?: Partial<AuditQueryFilter>) => Promise<CatalogApiResult<PaginatedAuditResult>>
+}
 
 export interface AppInfo {
   name: string
@@ -227,6 +280,10 @@ export interface AfErpApi {
   purchase: PurchaseBridgeApi
   damaged: DamagedBridgeApi
   factoryLedger: FactoryLedgerBridgeApi
+  auth: AuthBridgeApi
+  users: UsersBridgeApi
+  security: SecurityBridgeApi
+  audit: AuditBridgeApi
 }
 
 declare global {

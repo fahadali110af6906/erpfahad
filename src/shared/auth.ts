@@ -225,3 +225,107 @@ export interface AuthAuditLogRow {
   outcome: AuditOutcome
   details: Record<string, unknown> | null
 }
+
+export interface PublicSessionDto {
+  userId: string
+  username: string
+  displayName: string
+  role: AuthRole
+  permissions: PermissionKey[]
+  locked: boolean
+  mustChangePassword: boolean
+}
+
+export interface PaginatedAuditResult {
+  rows: AuthAuditLogRow[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface UserWithPermissionsDto extends PublicUserDto {
+  permissions: string[]
+  failedLoginAttempts: number
+  lockedUntilUtc: string | null
+}
+
+export const CreateSalesmanInputSchema = z
+  .object({
+    displayName: DisplayNameSchema,
+    username: UsernameSchema,
+    temporaryPassword: PasswordSchema,
+    confirmPassword: z.string(),
+    permissions: z.array(z.string()).optional()
+  })
+  .refine((d) => d.temporaryPassword === d.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword']
+  })
+export type CreateSalesmanInput = z.infer<typeof CreateSalesmanInputSchema>
+
+export const UpdateUserDisplayNameInputSchema = z.object({
+  userId: z.string().trim().min(1),
+  displayName: DisplayNameSchema
+})
+export type UpdateUserDisplayNameInput = z.infer<typeof UpdateUserDisplayNameInputSchema>
+
+export const SetUserActiveStatusInputSchema = z.object({
+  userId: z.string().trim().min(1),
+  isActive: z.boolean()
+})
+export type SetUserActiveStatusInput = z.infer<typeof SetUserActiveStatusInputSchema>
+
+export const ResetSalesmanPasswordInputSchema = z
+  .object({
+    userId: z.string().trim().min(1),
+    temporaryPassword: PasswordSchema,
+    confirmPassword: z.string()
+  })
+  .refine((d) => d.temporaryPassword === d.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword']
+  })
+export type ResetSalesmanPasswordInput = z.infer<typeof ResetSalesmanPasswordInputSchema>
+
+export const SetSalesmanPermissionsInputSchema = z.object({
+  userId: z.string().trim().min(1),
+  permissions: z.array(z.string())
+})
+export type SetSalesmanPermissionsInput = z.infer<typeof SetSalesmanPermissionsInputSchema>
+
+export const ChangeOwnPasswordInputSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required.').max(256),
+    newPassword: PasswordSchema,
+    confirmPassword: z.string()
+  })
+  .refine((d) => d.newPassword === d.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword']
+  })
+  .refine((d) => d.newPassword !== d.currentPassword, {
+    message: 'New password must be different from your current password.',
+    path: ['newPassword']
+  })
+export type ChangeOwnPasswordInput = z.infer<typeof ChangeOwnPasswordInputSchema>
+
+export const UpdateSecuritySettingsInputSchema = z.object({
+  inactivityTimeoutMinutes: z.union([z.literal(5), z.literal(10), z.literal(15), z.literal(30)])
+})
+export type UpdateSecuritySettingsInput = z.infer<typeof UpdateSecuritySettingsInputSchema>
+
+export const UnlockSessionInputSchema = z.object({
+  password: z.string().min(1, 'Password is required.').max(256)
+})
+
+export const RecoverOwnerInputSchema = z
+  .object({
+    recoveryCode: z.string().trim().min(1, 'Recovery code is required.').max(64),
+    newPassword: PasswordSchema,
+    confirmPassword: z.string()
+  })
+  .refine((d) => d.newPassword === d.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword']
+  })
+export type RecoverOwnerInput = z.infer<typeof RecoverOwnerInputSchema>

@@ -16,7 +16,7 @@ import {
   type SaveDesignInput
 } from '../../shared/catalog'
 import { deleteStoredImageIfExists, readStoredImageDataUrl } from '../services/imageStorage'
-import { requireOwnerRole } from '../services/authSession'
+import { requireOwnerRole, requirePermission } from '../services/authSession'
 import { getDatabasePath } from './db'
 
 interface RawDesignRow {
@@ -257,7 +257,7 @@ export function createDesign(
   rawInput: SaveDesignInput,
   dataDir: string
 ): ProductDesignRecord {
-  requireOwnerRole('Create Product Design')
+  requirePermission('catalog.create', 'Create Product Design')
   const input = SaveDesignInputSchema.parse(rawInput)
   const now = new Date().toISOString()
 
@@ -346,7 +346,7 @@ export function updateDesign(
   rawInput: SaveDesignInput,
   dataDir: string
 ): ProductDesignRecord {
-  requireOwnerRole('Update Product Design')
+  requirePermission('catalog.edit', 'Update Product Design')
   const input = SaveDesignInputSchema.parse(rawInput)
   const existing = db
     .prepare('SELECT id, article_code FROM product_designs WHERE id = ?')

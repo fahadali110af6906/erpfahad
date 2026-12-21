@@ -36,7 +36,7 @@ import {
   type LedgerSourceType,
   type PurchaseOutstandingRow
 } from '../../shared/factoryLedger'
-import { getCurrentSessionUser, requireOwnerRole, type SessionUser } from '../services/authSession'
+import { requireOwnerRole, type SessionUser } from '../services/authSession'
 import { computeVerifiedInwardAmountPaisa } from './inwardAmount'
 
 const ALLOWED_SEQ_TABLES = new Set([
@@ -254,6 +254,7 @@ export function listPurchaseOutstandings(
   db: Database.Database,
   factoryId: number
 ): PurchaseOutstandingRow[] {
+  requireOwnerRole('View Factory Purchase Outstandings')
   const purchases = db
     .prepare(
       `SELECT id, purchase_no, factory_id, purchase_date, status,
@@ -342,6 +343,7 @@ export function getPurchaseOutstandingPaisa(db: Database.Database, purchaseId: n
 }
 
 export function listAdvanceSources(db: Database.Database, factoryId: number): AdvanceSourceRow[] {
+  requireOwnerRole('View Factory Advance Sources')
   const rows = db
     .prepare(
       `SELECT e.id AS ledger_entry_id, e.entry_type, e.entry_date, e.source_ref, e.amount_paisa,
@@ -395,6 +397,7 @@ export function getFactoryBalanceSummary(
   db: Database.Database,
   factoryId: number
 ): FactoryBalanceSummary {
+  requireOwnerRole('View Factory Balance Summary')
   const f = db
     .prepare('SELECT id, code, name FROM factories WHERE id = ?')
     .get(factoryId) as { id: number; code: string; name: string } | undefined
@@ -579,6 +582,7 @@ export function listInwardLedgerLinks(
   db: Database.Database,
   factoryId?: number
 ): InwardBatchLedgerLinkRecord[] {
+  requireOwnerRole('View Factory Inward Ledger Links')
   const where = factoryId ? 'WHERE l.factory_id = ?' : ''
   const params = factoryId ? [factoryId] : []
   const rows = db
@@ -901,6 +905,7 @@ export function listOpeningBalances(
   db: Database.Database,
   factoryId?: number
 ): FactoryOpeningBalanceRecord[] {
+  requireOwnerRole('View Factory Opening Balances')
   const where = factoryId ? 'WHERE ob.factory_id = ?' : ''
   const params = factoryId ? [factoryId] : []
   const rows = db
@@ -1267,6 +1272,7 @@ function hydrateChequeForPayment(
 }
 
 export function listPayments(db: Database.Database, factoryId?: number): FactoryPaymentRecord[] {
+  requireOwnerRole('View Factory Payments')
   const where = factoryId ? 'WHERE fp.factory_id = ?' : ''
   const params = factoryId ? [factoryId] : []
   const rows = db
@@ -1331,6 +1337,7 @@ export function listPayments(db: Database.Database, factoryId?: number): Factory
 }
 
 export function listCheques(db: Database.Database, factoryId?: number): FactoryChequeRecord[] {
+  requireOwnerRole('View Factory Cheques')
   const payments = listPayments(db, factoryId)
   return payments.map((p) => p.cheque).filter((c): c is FactoryChequeRecord => c !== null)
 }
@@ -1339,7 +1346,7 @@ export function createPaymentDraft(
   db: Database.Database,
   rawInput: unknown
 ): FactoryPaymentRecord {
-  const user = getCurrentSessionUser()
+  const user = requireOwnerRole('Create Factory Payment Draft')
   const input = SavePaymentDraftInputSchema.parse(rawInput)
 
   const tx = db.transaction(() => {
@@ -1409,6 +1416,7 @@ export function createSplitPaymentDraft(
   db: Database.Database,
   rawInput: unknown
 ): { splitGroupId: string; payablePayment: FactoryPaymentRecord; advancePayment: FactoryPaymentRecord } {
+  requireOwnerRole('Create Split Factory Payment Draft')
   const input = SplitPaymentDraftInputSchema.parse(rawInput)
   const splitGroupId = `SPLIT-${randomUUID().slice(0, 12)}`
 
@@ -1450,6 +1458,7 @@ export function createSplitPaymentDraft(
 }
 
 export function cancelDraftPayment(db: Database.Database, paymentId: number): FactoryPaymentRecord {
+  requireOwnerRole('Cancel Draft Factory Payment')
   const tx = db.transaction(() => {
     const p = db
       .prepare('SELECT id, factory_id, status FROM factory_payments WHERE id = ?')
@@ -1972,6 +1981,7 @@ export function listAdvanceAdjustments(
   db: Database.Database,
   factoryId?: number
 ): FactoryAdvanceAdjustmentRecord[] {
+  requireOwnerRole('View Factory Advance Adjustments')
   const where = factoryId ? 'WHERE a.factory_id = ?' : ''
   const params = factoryId ? [factoryId] : []
   const rows = db
@@ -2307,6 +2317,7 @@ export function listDeductions(
   db: Database.Database,
   factoryId?: number
 ): FactoryDeductionRecord[] {
+  requireOwnerRole('View Factory Deductions')
   const where = factoryId ? 'WHERE d.factory_id = ?' : ''
   const params = factoryId ? [factoryId] : []
   const rows = db
@@ -2377,7 +2388,7 @@ export function createDeductionDraft(
   db: Database.Database,
   rawInput: unknown
 ): FactoryDeductionRecord {
-  const user = getCurrentSessionUser()
+  const user = requireOwnerRole('Create Factory Deduction Draft')
   const input = SaveDeductionDraftInputSchema.parse(rawInput)
   const now = new Date().toISOString()
 
@@ -2413,6 +2424,7 @@ export function cancelDraftDeduction(
   db: Database.Database,
   deductionId: number
 ): FactoryDeductionRecord {
+  requireOwnerRole('Cancel Draft Factory Deduction')
   const tx = db.transaction(() => {
     const d = db
       .prepare('SELECT id, factory_id, status FROM factory_deductions WHERE id = ?')
@@ -2558,6 +2570,7 @@ export function getFactoryStatement(
   db: Database.Database,
   rawFilter: Partial<FactoryStatementFilter>
 ): FactoryStatementResult {
+  requireOwnerRole('View Factory Ledger Statement')
   const filter = FactoryStatementFilterSchema.parse(rawFilter)
   const factory = db
     .prepare('SELECT id, code, name, phone, contact_person FROM factories WHERE id = ?')
@@ -2710,6 +2723,7 @@ export function reconcileFactoryLedger(
   db: Database.Database,
   factoryId?: number
 ): FactoryLedgerReconciliationResult {
+  requireOwnerRole('Reconcile Factory Ledger')
   const issues: LedgerReconciliationIssue[] = []
   const factoryRows = (
     factoryId

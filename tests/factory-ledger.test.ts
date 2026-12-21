@@ -42,7 +42,7 @@ let tmpDir: string
 let db: Database.Database
 
 const OWNER = { userId: 'owner-local', userName: 'Admin Owner', userRole: 'owner' as const }
-const STAFF = { userId: 'staff-1', userName: 'Staff User', userRole: 'staff' as const }
+const STAFF = { userId: 'staff-1', userName: 'Staff User', userRole: 'salesman' as const }
 
 function seedBase() {
   setSessionUserForTesting(OWNER)

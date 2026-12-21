@@ -76,7 +76,44 @@ import {
 } from './database/factoryLedgerRepository'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
-import { getCurrentSessionUser } from './services/authSession'
+import {
+  AuthorizationError,
+  attachSessionDatabase,
+  cleanupSessionTimers,
+  getCurrentSession,
+  invalidateSession,
+  lockSession,
+  logoutSession,
+  markSessionUnlocked,
+  recordSessionHeartbeat,
+  requireAnyPermission,
+  requireAuthenticated,
+  requireOwner,
+  requirePermission,
+  startAuthenticatedSession
+} from './services/authSession'
+import {
+  bootstrapFirstOwner,
+  changeOwnPassword,
+  consumeOwnerRecoveryCode,
+  createSalesmanAccount,
+  getBootstrapStatus,
+  listUsersForOwner,
+  readSecuritySettings,
+  resetSalesmanPassword,
+  rotateOwnerRecoveryCode,
+  setSalesmanActiveStatus,
+  setSalesmanPermissions,
+  updateInactivityTimeout,
+  updateUserDisplayName,
+  verifyLoginCredentials
+} from './services/authService'
+import { queryAuditEvents } from './database/auditRepository'
+import {
+  AuthServiceError,
+  UnlockSessionInputSchema,
+  type AuditQueryFilter
+} from '../shared/auth'
 import { importProductImage } from './services/imageStorage'
 
 let mainWindow: BrowserWindow | null = null
@@ -99,6 +136,13 @@ function formatError(err: unknown): CatalogApiResult<never> {
       error: err.issues[0]?.message ?? 'Validation failed.',
       fieldErrors
     }
+  }
+  if (err instanceof AuthorizationError || err instanceof AuthServiceError) {
+    return {
+      ok: false,
+      error: err.message,
+      code: err.code
+    } as CatalogApiResult<never>
   }
   return {
     ok: false,
@@ -193,9 +237,206 @@ function registerIpcHandlers(): void {
     }
   })
 
+  // Phase 09 — Authentication, Session, Users, Security & Audit IPC handlers
+  ipcMain.handle('auth:bootstrap-status', () => {
+    try {
+      return { ok: true, data: getBootstrapStatus(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:setup-owner', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: bootstrapFirstOwner(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:login', (_event, rawInput: unknown) => {
+    try {
+      const db = getDatabase()
+      const user = verifyLoginCredentials(db, rawInput)
+      const session = startAuthenticatedSession(db, {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        mustChangePassword: user.mustChangePassword
+      })
+      return { ok: true, data: session }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:me', () => {
+    return { ok: true, data: getCurrentSession() }
+  })
+
+  ipcMain.handle('auth:logout', () => {
+    try {
+      logoutSession(getDatabase())
+      return { ok: true, data: true }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:lock', () => {
+    try {
+      return { ok: true, data: lockSession(getDatabase(), 'manual_lock') }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:unlock', (_event, rawInput: unknown) => {
+    try {
+      const current = getCurrentSession()
+      if (!current) {
+        throw new AuthorizationError('UNAUTHENTICATED', 'Authentication required.')
+      }
+      const parsed = UnlockSessionInputSchema.parse(rawInput)
+      const db = getDatabase()
+      // Renderer NEVER chooses which user to unlock — always verifies the current session user.
+      verifyLoginCredentials(db, {
+        username: current.username,
+        password: parsed.password
+      })
+      return { ok: true, data: markSessionUnlocked(db) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:heartbeat', () => {
+    return { ok: true, data: recordSessionHeartbeat() }
+  })
+
+  ipcMain.handle('auth:change-own-password', (_event, rawInput: unknown) => {
+    try {
+      const user = requireAuthenticated('Change Own Password', {
+        allowMustChangePassword: true
+      })
+      return { ok: true, data: changeOwnPassword(getDatabase(), user.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:recover-owner', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: consumeOwnerRecoveryCode(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('auth:rotate-recovery-code', (_event, rawCurrentPassword: unknown) => {
+    try {
+      const owner = requireOwner('Rotate Owner Recovery Code')
+      return {
+        ok: true,
+        data: rotateOwnerRecoveryCode(getDatabase(), {
+          ownerUserId: owner.userId,
+          currentPassword: typeof rawCurrentPassword === 'string' ? rawCurrentPassword : ''
+        })
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:list', () => {
+    try {
+      requireOwner('List User Accounts')
+      return { ok: true, data: listUsersForOwner(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:create-salesman', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Create Salesman Account')
+      return { ok: true, data: createSalesmanAccount(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:update-display-name', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Update User Display Name')
+      return { ok: true, data: updateUserDisplayName(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:set-active-status', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Change User Active Status')
+      return { ok: true, data: setSalesmanActiveStatus(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:reset-password', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Reset Salesman Password')
+      return { ok: true, data: resetSalesmanPassword(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('users:set-permissions', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Assign Salesman Permissions')
+      return { ok: true, data: setSalesmanPermissions(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('security:get-settings', () => {
+    try {
+      requireOwner('View Security Settings')
+      return { ok: true, data: readSecuritySettings(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('security:update-timeout', (_event, rawInput: unknown) => {
+    try {
+      const owner = requireOwner('Update Security Settings')
+      return { ok: true, data: updateInactivityTimeout(getDatabase(), owner.userId, rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('audit:list', (_event, rawFilter: unknown) => {
+    try {
+      requireOwner('View Audit Trail')
+      return {
+        ok: true,
+        data: queryAuditEvents(getDatabase(), (rawFilter ?? {}) as Partial<AuditQueryFilter>)
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
   // Phase 04 — Products & Design Catalog IPC handlers (strictly validated)
   ipcMain.handle('catalog:stats', () => {
     try {
+      requirePermission('catalog.view', 'View Catalog Stats')
       return { ok: true, data: getCatalogStats(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -204,6 +445,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:list', (_event, rawFilter: unknown) => {
     try {
+      requirePermission('catalog.view', 'List Product Designs')
       const filter = CatalogFilterSchema.parse(rawFilter ?? {})
       const designs = listDesigns(getDatabase(), filter, dataDirectory)
       return { ok: true, data: designs }
@@ -214,6 +456,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:get', (_event, rawId: unknown) => {
     try {
+      requirePermission('catalog.view', 'View Product Design')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) {
         return { ok: false, error: 'Invalid design ID.' }
@@ -228,6 +471,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:colors', () => {
     try {
+      requirePermission('catalog.view', 'List Design Colors')
       return { ok: true, data: listDistinctColors(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -236,6 +480,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:create', (_event, rawInput: unknown) => {
     try {
+      requirePermission('catalog.create', 'Create Product Design')
       const input = SaveDesignInputSchema.parse(rawInput)
       const created = createDesign(getDatabase(), input, dataDirectory)
       return { ok: true, data: created }
@@ -246,6 +491,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:update', (_event, rawId: unknown, rawInput: unknown) => {
     try {
+      requirePermission('catalog.edit', 'Update Product Design')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) {
         return { ok: false, error: 'Invalid design ID.' }
@@ -260,6 +506,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:set-status', (_event, rawId: unknown, rawStatus: unknown) => {
     try {
+      requireOwner('Change Product Design Status')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) {
         return { ok: false, error: 'Invalid design ID.' }
@@ -274,6 +521,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('catalog:pick-image', async () => {
     try {
+      requireAnyPermission(['catalog.create', 'catalog.edit'], 'Pick Product Image')
       const result = mainWindow
         ? await dialog.showOpenDialog(mainWindow, {
             title: 'Select Product Image',
@@ -308,12 +556,11 @@ function registerIpcHandlers(): void {
   })
 
   // Phase 05 — Stock & Inventory IPC handlers (trusted main-process auth + Zod validation)
-  ipcMain.handle('stock:session-user', () => {
-    return { ok: true, data: getCurrentSessionUser() }
-  })
+  // Note: temporary `stock:session-user` removed in Subphase 9.2; replaced by `auth:me`.
 
   ipcMain.handle('stock:locations', () => {
     try {
+      requirePermission('stock.view', 'List Stock Locations')
       return { ok: true, data: listLocations(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -322,6 +569,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:overview', (_event, rawFilter: unknown) => {
     try {
+      requirePermission('stock.view', 'View Stock Overview')
       return { ok: true, data: getStockOverview(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
     } catch (err) {
       return formatError(err)
@@ -330,6 +578,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:matrix', (_event, rawFilter: unknown) => {
     try {
+      requirePermission('stock.view', 'View Size Matrix')
       return { ok: true, data: getStockMatrix(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
     } catch (err) {
       return formatError(err)
@@ -338,6 +587,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:ledger', (_event, rawFilter: unknown) => {
     try {
+      requirePermission('stock.ledger.view', 'View Stock Ledger')
       return { ok: true, data: listStockLedger(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
     } catch (err) {
       return formatError(err)
@@ -346,6 +596,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:opening-post', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Opening Stock Entry')
       const result = postOpeningStock(getDatabase(), rawInput as never)
       return { ok: true, data: result }
     } catch (err) {
@@ -355,6 +606,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:adjustment-post', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Stock Adjustment')
       const result = postStockAdjustment(getDatabase(), rawInput as never)
       return { ok: true, data: result }
     } catch (err) {
@@ -364,6 +616,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:transfer-post', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Shop/Warehouse Transfer')
       const result = postStockTransfer(getDatabase(), rawInput as never)
       return { ok: true, data: result }
     } catch (err) {
@@ -373,6 +626,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('stock:reconcile', () => {
     try {
+      requireOwner('Reconcile Stock Balances')
       return { ok: true, data: reconcileStockBalances(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -382,6 +636,7 @@ function registerIpcHandlers(): void {
   // Phase 06 — Factory Master, Purchases & Inward Batches IPC handlers
   ipcMain.handle('factory:list', (_event, rawSearch: unknown, rawStatus: unknown) => {
     try {
+      requirePermission('factory.view', 'List Factories')
       const search = typeof rawSearch === 'string' ? rawSearch : ''
       const status =
         rawStatus === 'active' || rawStatus === 'inactive' ? rawStatus : 'all'
@@ -393,6 +648,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory:create', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Create Factory')
       return { ok: true, data: createFactory(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
@@ -401,6 +657,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory:update', (_event, rawId: unknown, rawInput: unknown) => {
     try {
+      requireOwner('Update Factory')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid factory ID.' }
       return { ok: true, data: updateFactory(getDatabase(), id, rawInput as never) }
@@ -411,6 +668,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory:set-status', (_event, rawId: unknown, rawStatus: unknown) => {
     try {
+      requireOwner('Change Factory Status')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid factory ID.' }
       if (rawStatus !== 'active' && rawStatus !== 'inactive') {
@@ -424,6 +682,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:list', (_event, rawFilter: unknown) => {
     try {
+      requirePermission('purchase.view', 'List Purchases')
       return { ok: true, data: listPurchases(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
     } catch (err) {
       return formatError(err)
@@ -432,6 +691,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:get', (_event, rawId: unknown) => {
     try {
+      requirePermission('purchase.view', 'View Purchase')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
       const p = getPurchaseById(getDatabase(), id)
@@ -443,6 +703,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:create-draft', (_event, rawInput: unknown) => {
     try {
+      requirePermission('purchase.draft.create', 'Create Purchase Draft')
       return { ok: true, data: createPurchaseDraft(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
@@ -451,6 +712,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:update-draft', (_event, rawId: unknown, rawInput: unknown) => {
     try {
+      requirePermission('purchase.draft.edit', 'Edit Purchase Draft')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
       return { ok: true, data: updatePurchaseDraft(getDatabase(), id, rawInput as never) }
@@ -461,6 +723,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:confirm', (_event, rawId: unknown) => {
     try {
+      requireOwner('Confirm Purchase')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid purchase ID.' }
       return { ok: true, data: confirmPurchase(getDatabase(), id) }
@@ -471,6 +734,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:receive-inward', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Confirm Goods Inward')
       return { ok: true, data: receiveInwardBatch(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
@@ -479,6 +743,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('purchase:list-batches', () => {
     try {
+      requirePermission('purchase.view', 'List Inward Batches')
       return { ok: true, data: listAllInwardBatches(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -488,6 +753,7 @@ function registerIpcHandlers(): void {
   // Special Owner-Authorized Damaged / Wasted Stock Exception IPC handlers
   ipcMain.handle('damaged:list', () => {
     try {
+      requirePermission('damaged.view', 'List Damaged Stock Exceptions')
       return { ok: true, data: listDamagedExceptions(getDatabase()) }
     } catch (err) {
       return formatError(err)
@@ -496,6 +762,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('damaged:create', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Damaged / Wasted Stock Exception')
       return { ok: true, data: createDamagedException(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
@@ -504,15 +771,17 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('damaged:reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Damaged / Wasted Stock Exception')
       return { ok: true, data: reverseDamagedException(getDatabase(), rawInput as never) }
     } catch (err) {
       return formatError(err)
     }
   })
 
-  // Phase 08 — Unified Factory Ledger IPC handlers
+  // Phase 08 — Unified Factory Ledger IPC handlers (ALL 29 strictly Owner-only)
   ipcMain.handle('factory-ledger:summary', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Balance Summary')
       const factoryId = Number(rawFactoryId)
       if (!Number.isInteger(factoryId) || factoryId <= 0) {
         return { ok: false, error: 'Invalid factory ID.' }
@@ -525,6 +794,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:statement', (_event, rawFilter: unknown) => {
     try {
+      requireOwner('View Factory Ledger Statement')
       return { ok: true, data: getFactoryStatement(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
     } catch (err) {
       return formatError(err)
@@ -533,6 +803,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:purchase-outstandings', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Purchase Outstandings')
       const factoryId = Number(rawFactoryId)
       if (!Number.isInteger(factoryId) || factoryId <= 0) return { ok: false, error: 'Invalid factory ID.' }
       return { ok: true, data: listPurchaseOutstandings(getDatabase(), factoryId) }
@@ -543,6 +814,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:advance-sources', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Advance Sources')
       const factoryId = Number(rawFactoryId)
       if (!Number.isInteger(factoryId) || factoryId <= 0) return { ok: false, error: 'Invalid factory ID.' }
       return { ok: true, data: listAdvanceSources(getDatabase(), factoryId) }
@@ -553,6 +825,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:opening-list', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Opening Balances')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listOpeningBalances(getDatabase(), fid) }
     } catch (err) {
@@ -562,6 +835,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:opening-set', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Set Factory Opening Balance')
       return { ok: true, data: setOpeningBalance(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -570,6 +844,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:opening-reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Opening Balance')
       return { ok: true, data: reverseOpeningBalance(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -578,6 +853,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payments-list', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Payments')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listPayments(getDatabase(), fid) }
     } catch (err) {
@@ -587,6 +863,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payment-create-draft', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Create Factory Payment Draft')
       return { ok: true, data: createPaymentDraft(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -595,6 +872,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payment-create-split', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Create Split Factory Payment Draft')
       return { ok: true, data: createSplitPaymentDraft(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -603,6 +881,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payment-cancel-draft', (_event, rawId: unknown) => {
     try {
+      requireOwner('Cancel Draft Factory Payment')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid payment ID.' }
       return { ok: true, data: cancelDraftPayment(getDatabase(), id) }
@@ -613,6 +892,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payment-approve', (_event, rawId: unknown) => {
     try {
+      requireOwner('Approve & Post Factory Payment')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid payment ID.' }
       return { ok: true, data: approveAndPostPayment(getDatabase(), id) }
@@ -623,6 +903,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:payment-reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Factory Payment')
       return { ok: true, data: reversePayment(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -631,6 +912,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:cheques-list', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Cheques')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listCheques(getDatabase(), fid) }
     } catch (err) {
@@ -640,6 +922,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:cheque-issue', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Issue Factory Cheque')
       return { ok: true, data: issueCheque(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -648,6 +931,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:cheque-transition', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Update Cheque Status')
       return { ok: true, data: transitionCheque(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -656,6 +940,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:adjustments-list', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Advance Adjustments')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listAdvanceAdjustments(getDatabase(), fid) }
     } catch (err) {
@@ -665,6 +950,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:adjustment-post', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Post Advance Adjustment')
       return { ok: true, data: postAdvanceAdjustment(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -673,6 +959,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:adjustment-reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Advance Adjustment')
       return { ok: true, data: reverseAdvanceAdjustment(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -681,6 +968,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:deductions-list', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Deductions')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listDeductions(getDatabase(), fid) }
     } catch (err) {
@@ -690,6 +978,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:deduction-create-draft', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Create Factory Deduction Draft')
       return { ok: true, data: createDeductionDraft(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -698,6 +987,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:deduction-cancel-draft', (_event, rawId: unknown) => {
     try {
+      requireOwner('Cancel Draft Factory Deduction')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid deduction ID.' }
       return { ok: true, data: cancelDraftDeduction(getDatabase(), id) }
@@ -708,6 +998,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:deduction-approve', (_event, rawId: unknown) => {
     try {
+      requireOwner('Approve & Post Factory Deduction')
       const id = Number(rawId)
       if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid deduction ID.' }
       return { ok: true, data: approveAndPostDeduction(getDatabase(), id) }
@@ -718,6 +1009,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:deduction-reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Factory Deduction')
       return { ok: true, data: reverseDeduction(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -726,6 +1018,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:inward-links', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('View Factory Inward Ledger Links')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: listInwardLedgerLinks(getDatabase(), fid) }
     } catch (err) {
@@ -735,6 +1028,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:inward-reverse', (_event, rawInput: unknown) => {
     try {
+      requireOwner('Reverse Inward Batch')
       return { ok: true, data: reverseInwardBatch(getDatabase(), rawInput) }
     } catch (err) {
       return formatError(err)
@@ -743,6 +1037,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:reconcile', (_event, rawFactoryId: unknown) => {
     try {
+      requireOwner('Reconcile Factory Ledger')
       const fid = rawFactoryId ? Number(rawFactoryId) : undefined
       return { ok: true, data: reconcileFactoryLedger(getDatabase(), fid) }
     } catch (err) {
@@ -752,6 +1047,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:export-pdf', async (_event, rawFilter: unknown) => {
     try {
+      requireOwner('Export Factory Ledger PDF')
       const statement = getFactoryStatement(
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
@@ -764,6 +1060,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('factory-ledger:print', async (_event, rawFilter: unknown) => {
     try {
+      requireOwner('Print Factory Ledger Statement')
       const statement = getFactoryStatement(
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
@@ -792,6 +1089,12 @@ if (!gotSingleInstanceLock) {
     app.setAppUserModelId('com.afshoes.erp')
     dataDirectory = process.env['AF_ERP_DATA_DIR']?.trim() || app.getPath('userData')
     initDatabase(dataDirectory)
+    attachSessionDatabase(
+      () => getDatabase(),
+      (reason) => {
+        mainWindow?.webContents.send('auth:locked', reason)
+      }
+    )
     registerIpcHandlers()
     createMainWindow()
 
@@ -804,6 +1107,8 @@ if (!gotSingleInstanceLock) {
 }
 
 app.on('before-quit', () => {
+  cleanupSessionTimers()
+  invalidateSession('app_shutdown', null)
   closeDatabase()
 })
 

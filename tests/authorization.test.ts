@@ -37,7 +37,7 @@ import { setSessionUserForTesting } from '../src/main/services/authSession'
 import { createDefaultPackingConfig } from '../src/shared/catalog'
 
 const OWNER = { userId: 'owner-local', userName: 'Admin - AF Shoes (Owner)', userRole: 'owner' as const }
-const STAFF = { userId: 'staff-01', userName: 'Salesman Demo', userRole: 'staff' as const }
+const STAFF = { userId: 'staff-01', userName: 'Salesman Demo', userRole: 'salesman' as const }
 
 describe('Phase 07 — Main-Process Owner / Non-Owner Authorization', () => {
   let tempDir = ''

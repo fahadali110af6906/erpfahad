@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { invalidateSession } from '../services/authSession'
 import { computeVerifiedInwardAmountPaisa } from './inwardAmount'
 
 let dbInstance: Database.Database | null = null
@@ -1747,6 +1748,9 @@ export function restoreDatabaseFromBackup(
         // Non-fatal
       }
     }
+
+    // Invalidate any in-memory authenticated session after database restore
+    invalidateSession('database_restored')
 
     return { restoredDbPath: targetDbPath, safetyBackupPath, integrity, fkIssues }
   } catch (err) {
