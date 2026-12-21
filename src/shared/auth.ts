@@ -1,0 +1,227 @@
+import { z } from 'zod'
+
+/**
+ * Approved Phase 09 business roles (strictly two roles).
+ */
+export const AuthRoleSchema = z.enum(['owner', 'salesman'])
+export type AuthRole = z.infer<typeof AuthRoleSchema>
+
+/**
+ * Approved fixed security policy constants (Decisions E & password policy).
+ * Owner cannot weaken lockout threshold or duration.
+ */
+export const AUTH_POLICY = {
+  MIN_PASSWORD_LENGTH: 10,
+  MAX_FAILED_LOGIN_ATTEMPTS: 5,
+  LOCKOUT_DURATION_MINUTES: 15,
+  DEFAULT_INACTIVITY_TIMEOUT_MINUTES: 10,
+  ALLOWED_INACTIVITY_TIMEOUTS: [5, 10, 15, 30] as const,
+  DEFAULT_AUDIT_PAGE_SIZE: 50,
+  MAX_AUDIT_PAGE_SIZE: 200
+} as const
+
+/**
+ * Canonical permission keys grantable to Salesman accounts.
+ * Default Salesman baseline grants ONLY dashboard.view, catalog.view, stock.view.
+ * factory.view, purchase.view, purchase.draft.create are default DENY (Decision C).
+ */
+export const DELEGABLE_PERMISSION_KEYS = [
+  'dashboard.view',
+  'catalog.view',
+  'catalog.create',
+  'catalog.edit',
+  'stock.view',
+  'stock.ledger.view',
+  'damaged.view',
+  'factory.view',
+  'purchase.view',
+  'purchase.draft.create',
+  'purchase.draft.edit'
+] as const
+
+export const DEFAULT_SALESMAN_PERMISSIONS = [
+  'dashboard.view',
+  'catalog.view',
+  'stock.view'
+] as const
+
+/**
+ * Strictly Owner-only, non-delegable permission keys.
+ * stock.transfer.create is non-delegable per approved Decision D.
+ */
+export const OWNER_ONLY_PERMISSION_KEYS = [
+  'users.manage',
+  'permissions.manage',
+  'security.manage',
+  'audit.view',
+  'auth.owner_recovery',
+  'db.backup_restore',
+  'catalog.status_change',
+  'stock.opening.post',
+  'stock.adjustment.approve',
+  'stock.transfer.create',
+  'damaged.manage',
+  'factory.manage',
+  'purchase.confirm',
+  'purchase.inward.receive',
+  'factory_ledger.view',
+  'factory_ledger.opening.manage',
+  'factory_ledger.payment.manage',
+  'factory_ledger.payment.approve',
+  'factory_ledger.adjustment.manage',
+  'factory_ledger.deduction.manage',
+  'factory_ledger.inward.reverse'
+] as const
+
+export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]
+export type OwnerOnlyPermissionKey = (typeof OWNER_ONLY_PERMISSION_KEYS)[number]
+export type PermissionKey = DelegablePermissionKey | OwnerOnlyPermissionKey
+
+export const DelegablePermissionSchema = z.enum(DELEGABLE_PERMISSION_KEYS)
+
+/**
+ * Stable error codes for trusted main-process auth operations.
+ */
+export type AuthErrorCode =
+  | 'OWNER_ALREADY_EXISTS'
+  | 'OWNER_NOT_FOUND'
+  | 'USERNAME_ALREADY_EXISTS'
+  | 'INVALID_CREDENTIALS'
+  | 'ACCOUNT_LOCKED'
+  | 'REAUTH_FAILED'
+  | 'INVALID_RECOVERY_CODE'
+  | 'VALIDATION_ERROR'
+
+export class AuthServiceError extends Error {
+  readonly code: AuthErrorCode
+  readonly lockedUntilUtc?: string
+
+  constructor(code: AuthErrorCode, message: string, lockedUntilUtc?: string) {
+    super(message)
+    this.name = 'AuthServiceError'
+    this.code = code
+    this.lockedUntilUtc = lockedUntilUtc
+  }
+}
+
+export const UsernameSchema = z
+  .string()
+  .trim()
+  .min(3, 'Username must be at least 3 characters.')
+  .max(40, 'Username must be at most 40 characters.')
+  .regex(
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
+    'Username must start with a letter or number and contain only letters, numbers, dots, underscores, or hyphens.'
+  )
+  .transform((v) => v.toLowerCase())
+
+export const DisplayNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Display name must be at least 2 characters.')
+  .max(80, 'Display name must be at most 80 characters.')
+
+export const PasswordSchema = z
+  .string()
+  .min(AUTH_POLICY.MIN_PASSWORD_LENGTH, `Password must be at least ${AUTH_POLICY.MIN_PASSWORD_LENGTH} characters.`)
+  .max(256, 'Password is too long.')
+  .refine((v) => v.trim().length > 0, 'Password cannot be whitespace only.')
+
+export const OwnerBootstrapInputSchema = z
+  .object({
+    displayName: DisplayNameSchema,
+    username: UsernameSchema,
+    password: PasswordSchema,
+    confirmPassword: z.string()
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword']
+  })
+export type OwnerBootstrapInput = z.infer<typeof OwnerBootstrapInputSchema>
+
+export const LoginCredentialsInputSchema = z.object({
+  username: z.string().trim().min(1, 'Username is required.').max(64),
+  password: z.string().min(1, 'Password is required.').max(256)
+})
+export type LoginCredentialsInput = z.infer<typeof LoginCredentialsInputSchema>
+
+export const RotateRecoveryCodeInputSchema = z.object({
+  ownerUserId: z.string().trim().min(1),
+  currentPassword: z.string().min(1, 'Owner password is required.').max(256)
+})
+export type RotateRecoveryCodeInput = z.infer<typeof RotateRecoveryCodeInputSchema>
+
+export const VerifyRecoveryCodeInputSchema = z.object({
+  recoveryCode: z.string().trim().min(1, 'Recovery code is required.').max(64)
+})
+
+export const AuditOutcomeSchema = z.enum(['success', 'failure'])
+export type AuditOutcome = z.infer<typeof AuditOutcomeSchema>
+
+export const AuditQueryFilterSchema = z.object({
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  actorUserId: z.string().trim().min(1).optional(),
+  eventType: z.string().trim().min(1).optional(),
+  outcome: AuditOutcomeSchema.optional(),
+  search: z.string().trim().max(120).optional(),
+  page: z.number().int().min(1).default(1),
+  pageSize: z
+    .number()
+    .int()
+    .min(1)
+    .max(AUTH_POLICY.MAX_AUDIT_PAGE_SIZE)
+    .default(AUTH_POLICY.DEFAULT_AUDIT_PAGE_SIZE)
+})
+export type AuditQueryFilter = z.infer<typeof AuditQueryFilterSchema>
+
+/**
+ * Public-safe user projection (NEVER includes passwordHash or recovery codes).
+ */
+export interface PublicUserDto {
+  id: string
+  username: string
+  displayName: string
+  role: AuthRole
+  isActive: boolean
+  mustChangePassword: boolean
+  lastLoginAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SecuritySettingsDto {
+  inactivityTimeoutMinutes: 5 | 10 | 15 | 30
+  maxFailedLoginAttempts: 5
+  lockoutDurationMinutes: 15
+  minPasswordLength: number
+  updatedAt: string
+  updatedByUserId: string | null
+}
+
+export interface OwnerBootstrapResult {
+  owner: PublicUserDto
+  /** Shown EXACTLY ONCE at bootstrap boundary; stored strictly as a hash. */
+  recoveryCode: string
+}
+
+export interface RotateRecoveryCodeResult {
+  /** Shown EXACTLY ONCE at rotation boundary; stored strictly as a hash. */
+  recoveryCode: string
+  supersededCount: number
+  rotatedAt: string
+}
+
+export interface AuthAuditLogRow {
+  id: string
+  occurredAt: string
+  actorUserId: string | null
+  actorUsername: string | null
+  actorRole: string | null
+  eventType: string
+  targetType: string | null
+  targetId: string | null
+  outcome: AuditOutcome
+  details: Record<string, unknown> | null
+}

@@ -1401,8 +1401,168 @@ const MIGRATIONS: Migration[] = [
         )
       }
     }
+  },
+  {
+    version: 6,
+    name: 'create_auth_rbac_audit_schema',
+    sql: `
+      CREATE TABLE users (
+        id                     TEXT PRIMARY KEY,
+        username               TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        display_name           TEXT NOT NULL,
+        role                   TEXT NOT NULL CHECK (role IN ('owner', 'salesman')),
+        password_hash          TEXT NOT NULL,
+        is_active              INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        must_change_password   INTEGER NOT NULL DEFAULT 0 CHECK (must_change_password IN (0, 1)),
+        failed_login_attempts  INTEGER NOT NULL DEFAULT 0 CHECK (failed_login_attempts >= 0),
+        locked_until_utc       TEXT NULL,
+        last_login_at          TEXT NULL,
+        password_changed_at    TEXT NOT NULL,
+        created_at             TEXT NOT NULL,
+        updated_at             TEXT NOT NULL,
+        created_by_user_id     TEXT NULL REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE UNIQUE INDEX uq_users_single_owner
+        ON users(role)
+        WHERE role = 'owner';
+
+      CREATE INDEX idx_users_role_active ON users(role, is_active);
+
+      CREATE TRIGGER trg_users_immutable_username
+      BEFORE UPDATE OF username ON users
+      WHEN NEW.username != OLD.username
+      BEGIN
+        SELECT RAISE(ABORT, 'Username is immutable after account creation.');
+      END;
+
+      CREATE TRIGGER trg_users_prevent_owner_delete
+      BEFORE DELETE ON users
+      WHEN OLD.role = 'owner'
+      BEGIN
+        SELECT RAISE(ABORT, 'Cannot delete the Owner account.');
+      END;
+
+      CREATE TRIGGER trg_users_prevent_owner_deactivate
+      BEFORE UPDATE OF is_active, role ON users
+      WHEN OLD.role = 'owner' AND (NEW.is_active = 0 OR NEW.role != 'owner')
+      BEGIN
+        SELECT RAISE(ABORT, 'Cannot deactivate or demote the Owner account.');
+      END;
+
+      CREATE TABLE user_permissions (
+        id                 TEXT PRIMARY KEY,
+        user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        permission_key     TEXT NOT NULL,
+        granted_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        granted_at         TEXT NOT NULL,
+        UNIQUE (user_id, permission_key)
+      );
+
+      CREATE INDEX idx_user_permissions_user ON user_permissions(user_id);
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view',
+        'catalog.view',
+        'catalog.create',
+        'catalog.edit',
+        'stock.view',
+        'stock.ledger.view',
+        'damaged.view',
+        'factory.view',
+        'purchase.view',
+        'purchase.draft.create',
+        'purchase.draft.edit'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view',
+        'catalog.view',
+        'catalog.create',
+        'catalog.edit',
+        'stock.view',
+        'stock.ledger.view',
+        'damaged.view',
+        'factory.view',
+        'purchase.view',
+        'purchase.draft.create',
+        'purchase.draft.edit'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TABLE owner_recovery_codes (
+        id               TEXT PRIMARY KEY,
+        owner_user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        code_hash        TEXT NOT NULL,
+        created_at       TEXT NOT NULL,
+        used_at          TEXT NULL,
+        superseded_at    TEXT NULL
+      );
+
+      CREATE INDEX idx_recovery_codes_owner ON owner_recovery_codes(owner_user_id);
+
+      CREATE TABLE security_settings (
+        id                           INTEGER PRIMARY KEY CHECK (id = 1),
+        inactivity_timeout_minutes   INTEGER NOT NULL DEFAULT 10
+                                     CHECK (inactivity_timeout_minutes IN (5, 10, 15, 30)),
+        max_failed_login_attempts    INTEGER NOT NULL DEFAULT 5
+                                     CHECK (max_failed_login_attempts = 5),
+        lockout_duration_minutes     INTEGER NOT NULL DEFAULT 15
+                                     CHECK (lockout_duration_minutes = 15),
+        min_password_length          INTEGER NOT NULL DEFAULT 10
+                                     CHECK (min_password_length >= 10),
+        updated_at                   TEXT NOT NULL,
+        updated_by_user_id           TEXT NULL REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO security_settings (id, updated_at)
+      VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+      CREATE TABLE auth_audit_logs (
+        id               TEXT PRIMARY KEY,
+        occurred_at      TEXT NOT NULL,
+        actor_user_id    TEXT NULL REFERENCES users(id) ON DELETE RESTRICT,
+        actor_username   TEXT NULL,
+        actor_role       TEXT NULL,
+        event_type       TEXT NOT NULL,
+        target_type      TEXT NULL,
+        target_id        TEXT NULL,
+        outcome          TEXT NOT NULL CHECK (outcome IN ('success', 'failure')),
+        details_json     TEXT NULL
+      );
+
+      CREATE INDEX idx_audit_occurred_at ON auth_audit_logs(occurred_at DESC);
+      CREATE INDEX idx_audit_actor ON auth_audit_logs(actor_user_id);
+      CREATE INDEX idx_audit_event_type ON auth_audit_logs(event_type);
+      CREATE INDEX idx_audit_outcome ON auth_audit_logs(outcome);
+
+      CREATE TRIGGER trg_audit_no_update
+      BEFORE UPDATE ON auth_audit_logs
+      BEGIN
+        SELECT RAISE(ABORT, 'Audit logs are immutable and cannot be updated.');
+      END;
+
+      CREATE TRIGGER trg_audit_no_delete
+      BEFORE DELETE ON auth_audit_logs
+      BEGIN
+        SELECT RAISE(ABORT, 'Audit logs are immutable and cannot be deleted.');
+      END;
+    `
   }
 ]
+
+export function getAllMigrations(): Migration[] {
+  return [...MIGRATIONS]
+}
 
 function seedDefaultLocations(db: Database.Database): void {
   const now = new Date().toISOString()
