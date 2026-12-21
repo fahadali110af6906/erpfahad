@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog } from 'electron'
 import { writeFileSync } from 'fs'
 import { formatPaisaAsPkr, type FactoryStatementResult } from '../../shared/factoryLedger'
+import { requireOwnerRole } from './authSession'
 
 function esc(value: string | number | null | undefined): string {
   return String(value ?? '')
@@ -126,6 +127,7 @@ export async function exportFactoryStatementPdf(
   parentWindow: BrowserWindow | null,
   statement: FactoryStatementResult
 ): Promise<{ saved: boolean; filePath?: string }> {
+  requireOwnerRole('Export Factory Ledger PDF')
   const safeCode = statement.factory.code.replace(/[^a-zA-Z0-9_-]/g, '')
   const defaultName = `Factory-Statement-${safeCode}-${statement.dateTo || new Date().toISOString().slice(0, 10)}.pdf`
 
@@ -171,6 +173,7 @@ export async function exportFactoryStatementPdf(
 }
 
 export async function printFactoryStatement(statement: FactoryStatementResult): Promise<void> {
+  requireOwnerRole('Print Factory Ledger Statement')
   const html = buildStatementHtml(statement)
   const printWin = new BrowserWindow({
     show: true,

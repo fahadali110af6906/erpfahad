@@ -41,6 +41,8 @@ import {
   hasEffectivePermission
 } from '../src/main/services/permissionService'
 import {
+  approveAndPostDeduction,
+  approveAndPostPayment,
   cancelDraftDeduction,
   cancelDraftPayment,
   createDeductionDraft,
@@ -48,6 +50,7 @@ import {
   createSplitPaymentDraft,
   getFactoryBalanceSummary,
   getFactoryStatement,
+  issueCheque,
   listAdvanceAdjustments,
   listAdvanceSources,
   listCheques,
@@ -56,8 +59,20 @@ import {
   listOpeningBalances,
   listPayments,
   listPurchaseOutstandings,
-  reconcileFactoryLedger
+  postAdvanceAdjustment,
+  reconcileFactoryLedger,
+  reverseAdvanceAdjustment,
+  reverseDeduction,
+  reverseInwardBatch,
+  reverseOpeningBalance,
+  reversePayment,
+  setOpeningBalance,
+  transitionCheque
 } from '../src/main/database/factoryLedgerRepository'
+import {
+  exportFactoryStatementPdf,
+  printFactoryStatement
+} from '../src/main/services/factoryLedgerPdf'
 import { createDesign } from '../src/main/database/catalogRepository'
 import { postStockTransfer } from '../src/main/database/stockRepository'
 
@@ -316,7 +331,7 @@ describe('Phase 09 Subphase 9.2 — Fail-Closed RBAC & Factory Ledger Owner-Only
     }
   })
 
-  it('blocks Salesman from ALL Factory Ledger read, draft-write, and posted-write repository operations', () => {
+  it('blocks Salesman from ALL 27 public Factory Ledger repository operations and both PDF/print services', async () => {
     const { db } = makeDb()
     attachSessionDatabase(() => db)
     try {
@@ -340,7 +355,8 @@ describe('Phase 09 Subphase 9.2 — Fail-Closed RBAC & Factory Ledger Owner-Only
 
       startAuthenticatedSession(db, { ...salesman, mustChangePassword: false })
 
-      const calls: Array<[string, () => unknown]> = [
+      const syncCalls: Array<[string, () => unknown]> = [
+        // 11 reads / reconciliation
         ['getFactoryBalanceSummary', () => getFactoryBalanceSummary(db, 1)],
         ['getFactoryStatement', () => getFactoryStatement(db, { factoryId: 1 })],
         ['listPurchaseOutstandings', () => listPurchaseOutstandings(db, 1)],
@@ -352,16 +368,108 @@ describe('Phase 09 Subphase 9.2 — Fail-Closed RBAC & Factory Ledger Owner-Only
         ['listDeductions', () => listDeductions(db, 1)],
         ['listInwardLedgerLinks', () => listInwardLedgerLinks(db, 1)],
         ['reconcileFactoryLedger', () => reconcileFactoryLedger(db, 1)],
+        // 5 draft writes
         ['createPaymentDraft', () => createPaymentDraft(db, {})],
         ['createSplitPaymentDraft', () => createSplitPaymentDraft(db, {})],
         ['cancelDraftPayment', () => cancelDraftPayment(db, 1)],
         ['createDeductionDraft', () => createDeductionDraft(db, {})],
-        ['cancelDraftDeduction', () => cancelDraftDeduction(db, 1)]
+        ['cancelDraftDeduction', () => cancelDraftDeduction(db, 1)],
+        // 11 posted writes / cheques / reversals
+        ['setOpeningBalance', () => setOpeningBalance(db, {})],
+        ['reverseOpeningBalance', () => reverseOpeningBalance(db, {})],
+        ['approveAndPostPayment', () => approveAndPostPayment(db, 1)],
+        ['reversePayment', () => reversePayment(db, {})],
+        ['issueCheque', () => issueCheque(db, {})],
+        ['transitionCheque', () => transitionCheque(db, {})],
+        ['postAdvanceAdjustment', () => postAdvanceAdjustment(db, {})],
+        ['reverseAdvanceAdjustment', () => reverseAdvanceAdjustment(db, {})],
+        ['approveAndPostDeduction', () => approveAndPostDeduction(db, 1)],
+        ['reverseDeduction', () => reverseDeduction(db, {})],
+        ['reverseInwardBatch', () => reverseInwardBatch(db, {})]
       ]
 
-      for (const [name, fn] of calls) {
+      expect(syncCalls).toHaveLength(27)
+      for (const [name, fn] of syncCalls) {
         expect(fn, `${name} must reject Salesman`).toThrow(/Owner permission is required/i)
       }
+
+      // Both PDF / print services also enforce Owner-only
+      await expect(exportFactoryStatementPdf(null, {} as never)).rejects.toThrow(
+        /Owner permission is required/i
+      )
+      await expect(printFactoryStatement({} as never)).rejects.toThrow(
+        /Owner permission is required/i
+      )
+
+      // Database remains completely unchanged
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM factory_payments').get()).toEqual({ cnt: 0 })
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM factory_deductions').get()).toEqual({ cnt: 0 })
+      expect(db.prepare('SELECT COUNT(*) AS cnt FROM factory_ledger_entries').get()).toEqual({ cnt: 0 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('fails closed (AUTH_DB_UNAVAILABLE) when auth database returns null or throws, and never revives old session', () => {
+    const { db } = makeDb()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      // 1. Healthy DB works normally
+      attachSessionDatabase(() => db)
+      startAuthenticatedSession(db, owner)
+      expect(requireOwner('Healthy Check').userId).toBe(owner.id)
+
+      // 2. Provider returns null -> AUTH_DB_UNAVAILABLE & session cleared
+      attachSessionDatabase(() => null)
+      try {
+        requireOwner('Null DB Check')
+        expect.fail('Must fail closed when DB provider returns null')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('AUTH_DB_UNAVAILABLE')
+      }
+      expect(getCurrentSession()).toBeNull()
+
+      // 3. Provider throws -> AUTH_DB_UNAVAILABLE & no internal leak
+      attachSessionDatabase(() => db)
+      startAuthenticatedSession(db, owner)
+      attachSessionDatabase(() => {
+        throw new Error('SQLITE_CANTOPEN: secret/path/internal.db')
+      })
+      try {
+        requireOwner('Throwing DB Check')
+        expect.fail('Must fail closed when DB provider throws')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('AUTH_DB_UNAVAILABLE')
+        expect((err as Error).message).not.toContain('SQLITE_CANTOPEN')
+        expect((err as Error).message).not.toContain('secret/path')
+      }
+      expect(getCurrentSession()).toBeNull()
+
+      // 4. DB becomes available again -> old session MUST NOT revive
+      attachSessionDatabase(() => db)
+      expect(getCurrentSession()).toBeNull()
+      try {
+        requireOwner('After Recovery Check')
+        expect.fail('Old session must not revive after DB recovery')
+      } catch (err) {
+        expect((err as AuthorizationError).code).toBe('UNAUTHENTICATED')
+      }
+
+      // 5. Explicit new login after recovery succeeds
+      const verified = verifyLoginCredentials(db, {
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026'
+      })
+      startAuthenticatedSession(db, verified)
+      expect(requireOwner('Fresh Login Check').userId).toBe(owner.id)
     } finally {
       db.close()
     }

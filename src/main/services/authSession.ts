@@ -32,6 +32,7 @@ export type SessionErrorCode =
   | 'SESSION_LOCKED'
   | 'PASSWORD_CHANGE_REQUIRED'
   | 'ACCOUNT_INACTIVE'
+  | 'AUTH_DB_UNAVAILABLE'
   | 'FORBIDDEN'
 
 export class AuthorizationError extends Error {
@@ -350,9 +351,28 @@ function logDeniedEvent(session: ActiveSession, actionLabel: string, reason: str
 function verifyActiveInDatabase(session: ActiveSession): void {
   if (session.isTestInjected) return
   const db = getLiveDb()
-  if (!db) return
+  if (!db) {
+    // FAIL-CLOSED: Never treat a missing/closed/throwing auth database as a valid session.
+    activeSession = null
+    cleanupSessionTimers()
+    throw new AuthorizationError(
+      'AUTH_DB_UNAVAILABLE',
+      'Authentication database is currently unavailable. Please sign in again.'
+    )
+  }
 
-  const record = findUserById(db, session.userId)
+  let record: ReturnType<typeof findUserById>
+  try {
+    record = findUserById(db, session.userId)
+  } catch {
+    activeSession = null
+    cleanupSessionTimers()
+    throw new AuthorizationError(
+      'AUTH_DB_UNAVAILABLE',
+      'Authentication database is currently unavailable. Please sign in again.'
+    )
+  }
+
   if (!record || !record.isActive) {
     activeSession = null
     cleanupSessionTimers()
