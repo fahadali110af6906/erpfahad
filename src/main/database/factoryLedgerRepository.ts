@@ -3245,6 +3245,8 @@ export function reconcileFactoryLedger(
     id: number
     adjustment_no: string
     factory_id: number
+    allocation_kind: 'purchase' | 'general_payable'
+    target_purchase_id: number | null
     amount_paisa: number
     status: 'posted' | 'reversed'
     payable_ledger_entry_id: number
@@ -3260,19 +3262,35 @@ export function reconcileFactoryLedger(
       .get(adj.payable_ledger_entry_id) as
       | { factory_id: number; source_type: string; source_id: number; entry_type: string; bucket: string; direction: string; amount_paisa: number; purchase_id: number | null }
       | undefined
+    const expectedPayPurchaseId = adj.allocation_kind === 'purchase' ? adj.target_purchase_id : null
     if (
       !adjPayLe || adjPayLe.factory_id !== adj.factory_id || adjPayLe.source_type !== 'advance_adjustment' ||
       adjPayLe.source_id !== adj.id || adjPayLe.entry_type !== 'advance_adjustment' ||
       adjPayLe.bucket !== 'payable' || adjPayLe.direction !== 'debit' ||
-      adjPayLe.amount_paisa !== adj.amount_paisa
+      adjPayLe.amount_paisa !== adj.amount_paisa ||
+      adjPayLe.purchase_id !== expectedPayPurchaseId
     ) {
       pushErr({
         code: 'ADV_ADJ_PAYABLE_LEG_MISMATCH',
-        message: `Advance adjustment "${adj.adjustment_no}" payable ledger leg #${adj.payable_ledger_entry_id} is missing or mismatched.`,
+        message: `Advance adjustment "${adj.adjustment_no}" payable ledger leg #${adj.payable_ledger_entry_id} is missing or mismatched (expected purchase_id=${expectedPayPurchaseId ?? 'NULL'}).`,
         factoryId: adj.factory_id,
         adjustmentId: adj.id,
         ledgerEntryId: adj.payable_ledger_entry_id
       })
+    }
+    if (adj.allocation_kind === 'purchase' && adj.target_purchase_id !== null) {
+      const targetPo = db
+        .prepare('SELECT factory_id FROM purchases WHERE id = ?')
+        .get(adj.target_purchase_id) as { factory_id: number } | undefined
+      if (!targetPo || targetPo.factory_id !== adj.factory_id) {
+        pushErr({
+          code: 'ADV_ADJ_TARGET_PURCHASE_FACTORY_MISMATCH',
+          message: `Advance adjustment "${adj.adjustment_no}" target purchase #${adj.target_purchase_id} does not belong to factory #${adj.factory_id}.`,
+          factoryId: adj.factory_id,
+          adjustmentId: adj.id,
+          purchaseId: adj.target_purchase_id
+        })
+      }
     }
 
     const adjAdvLe = db
@@ -3402,6 +3420,89 @@ export function reconcileFactoryLedger(
         paymentId: p.id
       })
     }
+    if (p.status === 'posted' || p.status === 'reversed') {
+      const expectedEntryType = p.payment_kind === 'advance' ? 'advance_payment' : 'payment_payable'
+      const expectedBucket = p.payment_kind === 'advance' ? 'advance' : 'payable'
+      const payLe = p.ledger_entry_id
+        ? (db
+            .prepare(
+              'SELECT id, factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, purchase_id FROM factory_ledger_entries WHERE id = ?'
+            )
+            .get(p.ledger_entry_id) as
+            | {
+                id: number
+                factory_id: number
+                source_type: string
+                source_id: number
+                entry_type: string
+                bucket: string
+                direction: string
+                amount_paisa: number
+                purchase_id: number | null
+              }
+            | undefined)
+        : undefined
+      if (
+        !payLe ||
+        payLe.factory_id !== p.factory_id ||
+        payLe.source_type !== 'factory_payment' ||
+        payLe.source_id !== p.id ||
+        payLe.entry_type !== expectedEntryType ||
+        payLe.bucket !== expectedBucket ||
+        payLe.direction !== 'debit' ||
+        payLe.amount_paisa !== p.amount_paisa ||
+        payLe.purchase_id !== null
+      ) {
+        pushErr({
+          code: 'PAYMENT_ORIGINAL_LEDGER_MISMATCH',
+          message: `Payment "${p.payment_no}" (${p.status}) original ledger entry #${p.ledger_entry_id ?? 'NULL'} is missing or mismatched.`,
+          factoryId: p.factory_id,
+          paymentId: p.id,
+          ledgerEntryId: p.ledger_entry_id ?? undefined
+        })
+      }
+
+      if (p.status === 'reversed') {
+        const revLe = p.reversal_ledger_entry_id
+          ? (db
+              .prepare(
+                'SELECT id, factory_id, source_type, source_id, entry_type, bucket, direction, amount_paisa, reversal_of_entry_id FROM factory_ledger_entries WHERE id = ?'
+              )
+              .get(p.reversal_ledger_entry_id) as
+              | {
+                  id: number
+                  factory_id: number
+                  source_type: string
+                  source_id: number
+                  entry_type: string
+                  bucket: string
+                  direction: string
+                  amount_paisa: number
+                  reversal_of_entry_id: number | null
+                }
+              | undefined)
+          : undefined
+        if (
+          !revLe ||
+          revLe.entry_type !== 'reversal' ||
+          revLe.source_type !== 'ledger_reversal' ||
+          revLe.source_id !== p.ledger_entry_id ||
+          revLe.reversal_of_entry_id !== p.ledger_entry_id ||
+          revLe.factory_id !== p.factory_id ||
+          revLe.bucket !== expectedBucket ||
+          revLe.direction !== 'credit' ||
+          revLe.amount_paisa !== p.amount_paisa
+        ) {
+          pushErr({
+            code: 'PAYMENT_REVERSAL_LEDGER_MISMATCH',
+            message: `Reversed payment "${p.payment_no}" reversal ledger entry #${p.reversal_ledger_entry_id ?? 'NULL'} is missing or mismatched.`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            ledgerEntryId: p.reversal_ledger_entry_id ?? undefined
+          })
+        }
+      }
+    }
     if (p.payment_kind === 'payable_settlement' && (p.status === 'posted' || p.status === 'reversed')) {
       const allocs = hydratePaymentAllocations(db, p.id)
       const draftCnt = allocs.filter((a) => a.status === 'draft').length
@@ -3468,6 +3569,33 @@ export function reconcileFactoryLedger(
           })
         }
       } else {
+        if (chq.factoryId !== p.factory_id) {
+          pushErr({
+            code: 'CHEQUE_FACTORY_MISMATCH',
+            message: `Cheque #${chq.chequeNo} factory #${chq.factoryId} does not match payment "${p.payment_no}" factory #${p.factory_id}.`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (chq.amountPaisa !== p.amount_paisa) {
+          pushErr({
+            code: 'CHEQUE_AMOUNT_MISMATCH',
+            message: `Cheque #${chq.chequeNo} amount (${chq.amountPaisa}) does not match payment "${p.payment_no}" amount (${p.amount_paisa}).`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (chq.paymentKind !== p.payment_kind) {
+          pushErr({
+            code: 'CHEQUE_PAYMENT_KIND_MISMATCH',
+            message: `Cheque #${chq.chequeNo} kind "${chq.paymentKind}" does not match payment "${p.payment_no}" kind "${p.payment_kind}".`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
         if (p.status === 'pending_clearance' && chq.status !== 'issued_pending') {
           pushErr({
             code: 'CHEQUE_PAYMENT_STATUS_MISMATCH',
@@ -3723,6 +3851,67 @@ export function reconcileFactoryLedger(
         message: `Orphan ${chk.sourceType} ledger entry ${o.entry_no}.`,
         factoryId: o.factory_id,
         ledgerEntryId: o.id
+      })
+    }
+  }
+
+  // F2b. Cross-table source factory ownership checks across all 5 parent source tables
+  const ownershipChecks: Array<{ sourceType: string; sql: string; code: string }> = [
+    {
+      sourceType: 'opening_balance',
+      code: 'SOURCE_FACTORY_MISMATCH',
+      sql: `SELECT e.id, e.entry_no, e.factory_id, ob.factory_id AS src_factory_id
+            FROM factory_ledger_entries e
+            INNER JOIN factory_opening_balances ob ON ob.id = e.source_id
+            WHERE e.source_type = 'opening_balance' AND ob.factory_id != e.factory_id`
+    },
+    {
+      sourceType: 'advance_adjustment',
+      code: 'SOURCE_FACTORY_MISMATCH',
+      sql: `SELECT e.id, e.entry_no, e.factory_id, a.factory_id AS src_factory_id
+            FROM factory_ledger_entries e
+            INNER JOIN factory_advance_adjustments a ON a.id = e.source_id
+            WHERE e.source_type = 'advance_adjustment' AND a.factory_id != e.factory_id`
+    },
+    {
+      sourceType: 'inward_batch',
+      code: 'SOURCE_FACTORY_MISMATCH',
+      sql: `SELECT e.id, e.entry_no, e.factory_id, b.factory_id AS src_factory_id
+            FROM factory_ledger_entries e
+            INNER JOIN inward_batches b ON b.id = e.source_id
+            WHERE e.source_type = 'inward_batch' AND b.factory_id != e.factory_id`
+    },
+    {
+      sourceType: 'factory_payment',
+      code: 'SOURCE_FACTORY_MISMATCH',
+      sql: `SELECT e.id, e.entry_no, e.factory_id, fp.factory_id AS src_factory_id
+            FROM factory_ledger_entries e
+            INNER JOIN factory_payments fp ON fp.id = e.source_id
+            WHERE e.source_type = 'factory_payment' AND fp.factory_id != e.factory_id`
+    },
+    {
+      sourceType: 'factory_deduction',
+      code: 'SOURCE_FACTORY_MISMATCH',
+      sql: `SELECT e.id, e.entry_no, e.factory_id, fd.factory_id AS src_factory_id
+            FROM factory_ledger_entries e
+            INNER JOIN factory_deductions fd ON fd.id = e.source_id
+            WHERE e.source_type = 'factory_deduction' AND fd.factory_id != e.factory_id`
+    }
+  ]
+
+  for (const chk of ownershipChecks) {
+    const mismatches = db.prepare(chk.sql).all() as Array<{
+      id: number
+      entry_no: string
+      factory_id: number
+      src_factory_id: number
+    }>
+    for (const m of mismatches) {
+      pushErr({
+        code: chk.code,
+        message: `Ledger entry ${m.entry_no} (factory #${m.factory_id}) references ${chk.sourceType} owned by factory #${m.src_factory_id}.`,
+        factoryId: m.factory_id,
+        ledgerEntryId: m.id
       })
     }
   }
