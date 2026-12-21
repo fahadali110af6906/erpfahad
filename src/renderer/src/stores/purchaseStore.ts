@@ -13,6 +13,7 @@ export type PurchaseSubTab =
   | 'inward'
   | 'factories'
   | 'reports'
+  | 'ledger'
 
 export const usePurchaseStore = defineStore('purchase', () => {
   const activeTab = ref<PurchaseSubTab>('history')

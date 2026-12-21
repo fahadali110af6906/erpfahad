@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
+import { computeVerifiedInwardAmountPaisa } from './inwardAmount'
 
 let dbInstance: Database.Database | null = null
 let activeDbPath: string | null = null
@@ -8,7 +9,9 @@ let activeDbPath: string | null = null
 export interface Migration {
   version: number
   name: string
+  beforeSql?: (db: Database.Database) => void
   sql: string
+  afterSql?: (db: Database.Database) => void
 }
 
 const MIGRATIONS: Migration[] = [
@@ -449,6 +452,955 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_damaged_exceptions_stage_status
         ON damaged_stock_exceptions(stage, status);
     `
+  },
+  {
+    version: 5,
+    name: 'create_unified_factory_ledger_schema',
+    beforeSql: (db: Database.Database) => {
+      // Pre-check duplicate (batch_id, purchase_line_id) before creating uq_inward_batch_purchase_line
+      const dups = db
+        .prepare(
+          `SELECT batch_id, purchase_line_id, COUNT(*) AS cnt
+           FROM inward_batch_lines
+           GROUP BY batch_id, purchase_line_id
+           HAVING COUNT(*) > 1`
+        )
+        .all() as Array<{ batch_id: number; purchase_line_id: number; cnt: number }>
+      if (dups.length > 0) {
+        const detail = dups
+          .map((d) => `(batch_id=${d.batch_id}, purchase_line_id=${d.purchase_line_id}, count=${d.cnt})`)
+          .join(', ')
+        throw new Error(
+          `Migration v5 aborted: duplicate inward_batch_lines detected for ${detail}. Resolve duplicates without data loss before upgrading.`
+        )
+      }
+    },
+    sql: `
+      -- 0. Rebuild stock_transactions to add 'factory_purchase_inward_reversal' (preserving all rows & IDs)
+      CREATE TABLE IF NOT EXISTS stock_transactions_v5 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening_stock',
+            'adjustment_increase',
+            'adjustment_decrease',
+            'transfer_shop_to_warehouse',
+            'transfer_warehouse_to_shop',
+            'factory_purchase_inward',
+            'factory_purchase_inward_reversal',
+            'damaged_stock_loss',
+            'damaged_stock_reversal'
+          )
+        ),
+        transaction_date TEXT NOT NULL,
+        source_location_id INTEGER NULL,
+        destination_location_id INTEGER NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO stock_transactions_v5 (
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      )
+      SELECT
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      FROM stock_transactions;
+
+      DROP TABLE stock_transactions;
+      ALTER TABLE stock_transactions_v5 RENAME TO stock_transactions;
+
+      CREATE INDEX IF NOT EXISTS idx_stock_transactions_date_type
+        ON stock_transactions(transaction_date, movement_type);
+
+      -- Unique inward line per (batch_id, purchase_line_id); allows distinct 6-pair & 12-pair lines for same design/color
+      DROP INDEX IF EXISTS uq_inward_batch_purchase_line;
+      CREATE UNIQUE INDEX uq_inward_batch_purchase_line
+        ON inward_batch_lines(batch_id, purchase_line_id);
+
+      -- 1. factory_ledger_entries
+      CREATE TABLE IF NOT EXISTS factory_ledger_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        entry_type TEXT NOT NULL CHECK (entry_type IN (
+          'opening_payable', 'opening_advance', 'inward_payable',
+          'payment_payable', 'advance_payment', 'advance_adjustment',
+          'deduction', 'reversal',
+          'future_raw_material_issue', 'future_labor_production',
+          'future_damaged_loss', 'future_customer_claim',
+          'future_repair_cost', 'future_clearance_recovery'
+        )),
+        bucket TEXT NOT NULL CHECK (bucket IN ('payable', 'advance')),
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        description TEXT NOT NULL,
+        source_type TEXT NOT NULL CHECK (source_type IN (
+          'opening_balance', 'inward_batch', 'factory_payment',
+          'advance_adjustment', 'factory_deduction', 'ledger_reversal'
+        )),
+        source_id INTEGER NOT NULL,
+        source_ref TEXT NOT NULL,
+        purchase_id INTEGER NULL,
+        reversal_of_entry_id INTEGER NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK (
+          (entry_type = 'reversal' AND source_type = 'ledger_reversal' AND reversal_of_entry_id IS NOT NULL AND source_id = reversal_of_entry_id) OR
+          (entry_type != 'reversal' AND source_type != 'ledger_reversal' AND reversal_of_entry_id IS NULL)
+        )
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fle_source_leg
+        ON factory_ledger_entries(source_type, source_id, bucket, direction) WHERE entry_type != 'reversal';
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fle_single_reversal
+        ON factory_ledger_entries(reversal_of_entry_id) WHERE reversal_of_entry_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_fle_factory_date ON factory_ledger_entries(factory_id, entry_date, id);
+      CREATE INDEX IF NOT EXISTS idx_fle_source ON factory_ledger_entries(source_type, source_id);
+      CREATE INDEX IF NOT EXISTS idx_fle_purchase ON factory_ledger_entries(purchase_id) WHERE purchase_id IS NOT NULL;
+
+      -- 2. factory_opening_balances
+      CREATE TABLE IF NOT EXISTS factory_opening_balances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        factory_id INTEGER NOT NULL,
+        effective_date TEXT NOT NULL,
+        opening_payable_paisa INTEGER NOT NULL DEFAULT 0 CHECK (opening_payable_paisa >= 0),
+        opening_advance_paisa INTEGER NOT NULL DEFAULT 0 CHECK (opening_advance_paisa >= 0),
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'reversed')),
+        supersedes_opening_id INTEGER NULL UNIQUE,
+        payable_ledger_entry_id INTEGER NULL UNIQUE,
+        advance_ledger_entry_id INTEGER NULL UNIQUE,
+        authorized_by_name TEXT NOT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (supersedes_opening_id) REFERENCES factory_opening_balances(id) ON DELETE RESTRICT,
+        FOREIGN KEY (payable_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (advance_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK (opening_payable_paisa > 0 OR opening_advance_paisa > 0),
+        CHECK ((opening_payable_paisa > 0 AND payable_ledger_entry_id IS NOT NULL) OR (opening_payable_paisa = 0 AND payable_ledger_entry_id IS NULL)),
+        CHECK ((opening_advance_paisa > 0 AND advance_ledger_entry_id IS NOT NULL) OR (opening_advance_paisa = 0 AND advance_ledger_entry_id IS NULL)),
+        CHECK (
+          (status = 'active' AND reversal_reason IS NULL AND reversed_at IS NULL AND reversed_by_name IS NULL) OR
+          (status = 'reversed' AND reversal_reason IS NOT NULL AND length(trim(reversal_reason)) > 0 AND reversed_at IS NOT NULL AND reversed_by_name IS NOT NULL)
+        )
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fob_one_active_per_factory
+        ON factory_opening_balances(factory_id) WHERE status = 'active';
+
+      -- 3. factory_inward_ledger_links
+      CREATE TABLE IF NOT EXISTS factory_inward_ledger_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        inward_batch_id INTEGER NOT NULL UNIQUE,
+        purchase_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        ledger_entry_id INTEGER NOT NULL UNIQUE,
+        computed_amount_paisa INTEGER NOT NULL CHECK (computed_amount_paisa > 0),
+        origin TEXT NOT NULL CHECK (origin IN ('live_inward', 'migration_v5_backfill')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (inward_batch_id) REFERENCES inward_batches(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_fill_purchase ON factory_inward_ledger_links(purchase_id);
+      CREATE INDEX IF NOT EXISTS idx_fill_factory ON factory_inward_ledger_links(factory_id);
+
+      -- 4. factory_inward_batch_reversals
+      CREATE TABLE IF NOT EXISTS factory_inward_batch_reversals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reversal_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        inward_batch_id INTEGER NOT NULL UNIQUE,
+        inward_link_id INTEGER NOT NULL UNIQUE,
+        purchase_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        reversal_stock_tx_id INTEGER NOT NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NOT NULL UNIQUE,
+        reversed_pairs INTEGER NOT NULL CHECK (reversed_pairs > 0),
+        reversed_amount_paisa INTEGER NOT NULL CHECK (reversed_amount_paisa > 0),
+        reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+        authorized_by_id TEXT NOT NULL,
+        authorized_by_name TEXT NOT NULL,
+        authorized_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (inward_batch_id) REFERENCES inward_batches(id) ON DELETE RESTRICT,
+        FOREIGN KEY (inward_link_id) REFERENCES factory_inward_ledger_links(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_stock_tx_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 5. factory_payments
+      CREATE TABLE IF NOT EXISTS factory_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        payment_kind TEXT NOT NULL CHECK (payment_kind IN ('payable_settlement', 'advance')),
+        method TEXT NOT NULL CHECK (method IN ('cash', 'bank_transfer', 'jazzcash', 'easypaisa', 'cheque')),
+        payment_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        reference_no TEXT NOT NULL DEFAULT '',
+        account_label TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        split_group_id TEXT NULL,
+        status TEXT NOT NULL CHECK (status IN ('draft', 'pending_clearance', 'posted', 'bounced', 'cancelled', 'reversed')),
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        entered_by_id TEXT NOT NULL,
+        entered_by_name TEXT NOT NULL,
+        entered_by_role TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK ((status IN ('draft', 'pending_clearance', 'bounced', 'cancelled') AND ledger_entry_id IS NULL) OR (status IN ('posted', 'reversed') AND ledger_entry_id IS NOT NULL)),
+        CHECK ((status = 'reversed' AND reversal_ledger_entry_id IS NOT NULL AND reversal_reason IS NOT NULL AND length(trim(reversal_reason)) > 0) OR (status != 'reversed' AND reversal_ledger_entry_id IS NULL)),
+        CHECK ((method = 'cheque') OR (status NOT IN ('pending_clearance', 'bounced')))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_fp_factory_status ON factory_payments(factory_id, status, payment_date);
+      CREATE INDEX IF NOT EXISTS idx_fp_split_group ON factory_payments(split_group_id) WHERE split_group_id IS NOT NULL;
+
+      -- 6. factory_payment_allocations
+      CREATE TABLE IF NOT EXISTS factory_payment_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        allocation_kind TEXT NOT NULL CHECK (allocation_kind IN ('purchase', 'general_payable')),
+        purchase_id INTEGER NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        status TEXT NOT NULL CHECK (status IN ('draft', 'posted', 'reversed')),
+        ledger_entry_id INTEGER NULL,
+        reversal_of_allocation_id INTEGER NULL,
+        reversal_ledger_entry_id INTEGER NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (payment_id) REFERENCES factory_payments(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_allocation_id) REFERENCES factory_payment_allocations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK ((allocation_kind = 'purchase' AND purchase_id IS NOT NULL) OR (allocation_kind = 'general_payable' AND purchase_id IS NULL)),
+        CHECK (
+          (status = 'draft'    AND ledger_entry_id IS NULL     AND reversal_of_allocation_id IS NULL     AND reversal_ledger_entry_id IS NULL) OR
+          (status = 'posted'   AND ledger_entry_id IS NOT NULL AND reversal_of_allocation_id IS NULL     AND reversal_ledger_entry_id IS NULL) OR
+          (status = 'reversed' AND ledger_entry_id IS NULL     AND reversal_of_allocation_id IS NOT NULL AND reversal_ledger_entry_id IS NOT NULL)
+        )
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fpa_payment_purchase
+        ON factory_payment_allocations(payment_id, purchase_id) WHERE allocation_kind = 'purchase' AND reversal_of_allocation_id IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fpa_payment_general
+        ON factory_payment_allocations(payment_id) WHERE allocation_kind = 'general_payable' AND reversal_of_allocation_id IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fpa_single_reversal
+        ON factory_payment_allocations(reversal_of_allocation_id) WHERE reversal_of_allocation_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_fpa_purchase_status ON factory_payment_allocations(purchase_id, status) WHERE purchase_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_fpa_factory_kind ON factory_payment_allocations(factory_id, allocation_kind, status);
+
+      -- 7. factory_cheques
+      CREATE TABLE IF NOT EXISTS factory_cheques (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_id INTEGER NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        payment_kind TEXT NOT NULL CHECK (payment_kind IN ('payable_settlement', 'advance')),
+        cheque_no TEXT NOT NULL,
+        bank_name TEXT NOT NULL,
+        branch_name TEXT NOT NULL DEFAULT '',
+        issue_date TEXT NOT NULL,
+        due_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        status TEXT NOT NULL CHECK (status IN ('issued_pending', 'cleared', 'bounced', 'cancelled')),
+        cleared_date TEXT NULL,
+        status_reason TEXT NOT NULL DEFAULT '',
+        updated_by_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (payment_id) REFERENCES factory_payments(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        UNIQUE (bank_name, cheque_no),
+        CHECK ((status = 'cleared' AND cleared_date IS NOT NULL) OR (status != 'cleared' AND cleared_date IS NULL))
+      );
+
+      -- 8. factory_cheque_events
+      CREATE TABLE IF NOT EXISTS factory_cheque_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cheque_id INTEGER NOT NULL,
+        from_status TEXT NULL,
+        to_status TEXT NOT NULL CHECK (to_status IN ('issued_pending', 'cleared', 'bounced', 'cancelled', 'reversed')),
+        event_date TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        actor_name TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (cheque_id) REFERENCES factory_cheques(id) ON DELETE RESTRICT,
+        CHECK (
+          (from_status IS NULL AND to_status = 'issued_pending') OR
+          (from_status = 'issued_pending' AND to_status IN ('cleared', 'bounced', 'cancelled')) OR
+          (from_status = 'cleared' AND to_status = 'reversed')
+        )
+      );
+
+      -- 9. factory_advance_adjustments
+      CREATE TABLE IF NOT EXISTS factory_advance_adjustments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        adjustment_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        adjustment_date TEXT NOT NULL,
+        allocation_kind TEXT NOT NULL CHECK (allocation_kind IN ('purchase', 'general_payable')),
+        target_purchase_id INTEGER NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('posted', 'reversed')),
+        payable_ledger_entry_id INTEGER NOT NULL UNIQUE,
+        advance_ledger_entry_id INTEGER NOT NULL UNIQUE,
+        reversal_payable_entry_id INTEGER NULL UNIQUE,
+        reversal_advance_entry_id INTEGER NULL UNIQUE,
+        created_by_name TEXT NOT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (target_purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (payable_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (advance_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_payable_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_advance_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK ((allocation_kind = 'purchase' AND target_purchase_id IS NOT NULL) OR (allocation_kind = 'general_payable' AND target_purchase_id IS NULL)),
+        CHECK ((status = 'posted' AND reversal_payable_entry_id IS NULL AND reversal_advance_entry_id IS NULL) OR (status = 'reversed' AND reversal_payable_entry_id IS NOT NULL AND reversal_advance_entry_id IS NOT NULL AND reversal_reason IS NOT NULL AND length(trim(reversal_reason)) > 0))
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_faa_purchase ON factory_advance_adjustments(target_purchase_id) WHERE target_purchase_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_faa_factory_kind ON factory_advance_adjustments(factory_id, allocation_kind, status);
+
+      -- 10. factory_advance_allocations
+      CREATE TABLE IF NOT EXISTS factory_advance_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        adjustment_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        source_kind TEXT NOT NULL CHECK (source_kind IN ('advance_payment', 'opening_advance')),
+        source_payment_id INTEGER NULL,
+        source_opening_balance_id INTEGER NULL,
+        source_ledger_entry_id INTEGER NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        entry_kind TEXT NOT NULL CHECK (entry_kind IN ('consume', 'reversal')),
+        reversal_of_alloc_id INTEGER NULL,
+        reversal_ledger_entry_id INTEGER NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (adjustment_id) REFERENCES factory_advance_adjustments(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_payment_id) REFERENCES factory_payments(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_opening_balance_id) REFERENCES factory_opening_balances(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_alloc_id) REFERENCES factory_advance_allocations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK ((source_kind = 'advance_payment' AND source_payment_id IS NOT NULL AND source_opening_balance_id IS NULL) OR (source_kind = 'opening_advance' AND source_opening_balance_id IS NOT NULL AND source_payment_id IS NULL)),
+        CHECK ((entry_kind = 'consume' AND reversal_of_alloc_id IS NULL AND reversal_ledger_entry_id IS NULL) OR (entry_kind = 'reversal' AND reversal_of_alloc_id IS NOT NULL AND reversal_ledger_entry_id IS NOT NULL))
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fal_adj_source
+        ON factory_advance_allocations(adjustment_id, source_ledger_entry_id) WHERE entry_kind = 'consume';
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fal_single_reversal
+        ON factory_advance_allocations(reversal_of_alloc_id) WHERE reversal_of_alloc_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_fal_source_entry ON factory_advance_allocations(source_ledger_entry_id, entry_kind);
+      CREATE INDEX IF NOT EXISTS idx_fal_factory ON factory_advance_allocations(factory_id);
+
+      -- 11. factory_deductions
+      CREATE TABLE IF NOT EXISTS factory_deductions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        deduction_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        deduction_date TEXT NOT NULL,
+        allocation_kind TEXT NOT NULL CHECK (allocation_kind IN ('purchase', 'general_payable')),
+        target_purchase_id INTEGER NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        reason TEXT NOT NULL,
+        supporting_ref_type TEXT NOT NULL DEFAULT 'manual',
+        supporting_ref_id INTEGER NULL,
+        supporting_ref_no TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('draft', 'posted', 'reversed', 'cancelled')),
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        entered_by_name TEXT NOT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (target_purchase_id) REFERENCES purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        CHECK ((allocation_kind = 'purchase' AND target_purchase_id IS NOT NULL) OR (allocation_kind = 'general_payable' AND target_purchase_id IS NULL)),
+        CHECK (
+          (status IN ('draft', 'cancelled') AND ledger_entry_id IS NULL     AND reversal_ledger_entry_id IS NULL) OR
+          (status = 'posted'               AND ledger_entry_id IS NOT NULL AND reversal_ledger_entry_id IS NULL) OR
+          (status = 'reversed'             AND ledger_entry_id IS NOT NULL AND reversal_ledger_entry_id IS NOT NULL AND reversal_reason IS NOT NULL AND length(trim(reversal_reason)) > 0)
+        )
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_fd_purchase ON factory_deductions(target_purchase_id) WHERE target_purchase_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_fd_factory_kind ON factory_deductions(factory_id, allocation_kind, status);
+
+      -- ===================== TRIGGERS =====================
+
+      -- factory_ledger_entries triggers
+      DROP TRIGGER IF EXISTS trg_fle_cross_table_insert;
+      CREATE TRIGGER trg_fle_cross_table_insert BEFORE INSERT ON factory_ledger_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'Ledger entry purchase does not belong to ledger factory.')
+        WHERE NEW.purchase_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM purchases p WHERE p.id = NEW.purchase_id AND p.factory_id = NEW.factory_id);
+        SELECT RAISE(ABORT, 'Inward batch ledger entry mismatch.')
+        WHERE NEW.source_type = 'inward_batch' AND NOT EXISTS (
+          SELECT 1 FROM inward_batches b WHERE b.id = NEW.source_id AND b.factory_id = NEW.factory_id
+            AND b.purchase_id = NEW.purchase_id AND b.status = 'confirmed'
+            AND NEW.entry_type = 'inward_payable' AND NEW.bucket = 'payable' AND NEW.direction = 'credit'
+        );
+        SELECT RAISE(ABORT, 'Factory payment ledger entry mismatch or invalid payment state.')
+        WHERE NEW.source_type = 'factory_payment' AND NOT EXISTS (
+          SELECT 1 FROM factory_payments fp WHERE fp.id = NEW.source_id AND fp.factory_id = NEW.factory_id
+            AND fp.amount_paisa = NEW.amount_paisa AND fp.status IN ('draft', 'pending_clearance') AND fp.ledger_entry_id IS NULL
+            AND NEW.purchase_id IS NULL AND NEW.direction = 'debit'
+            AND ((fp.payment_kind = 'payable_settlement' AND NEW.entry_type = 'payment_payable' AND NEW.bucket = 'payable') OR
+                 (fp.payment_kind = 'advance'            AND NEW.entry_type = 'advance_payment' AND NEW.bucket = 'advance'))
+        );
+        SELECT RAISE(ABORT, 'Factory deduction ledger entry mismatch or invalid deduction state.')
+        WHERE NEW.source_type = 'factory_deduction' AND NOT EXISTS (
+          SELECT 1 FROM factory_deductions fd WHERE fd.id = NEW.source_id AND fd.factory_id = NEW.factory_id
+            AND fd.amount_paisa = NEW.amount_paisa AND fd.status = 'draft' AND fd.ledger_entry_id IS NULL
+            AND fd.target_purchase_id IS NEW.purchase_id
+            AND NEW.entry_type = 'deduction' AND NEW.bucket = 'payable' AND NEW.direction = 'debit'
+        );
+        SELECT RAISE(ABORT, 'Reversal must match original factory, bucket, purchase, amount, and opposite direction.')
+        WHERE NEW.source_type = 'ledger_reversal' AND NOT EXISTS (
+          SELECT 1 FROM factory_ledger_entries orig WHERE orig.id = NEW.reversal_of_entry_id AND orig.entry_type != 'reversal'
+            AND orig.factory_id = NEW.factory_id AND orig.bucket = NEW.bucket
+            AND orig.amount_paisa = NEW.amount_paisa AND orig.direction != NEW.direction
+            AND orig.purchase_id IS NEW.purchase_id
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fle_no_update;
+      CREATE TRIGGER trg_fle_no_update BEFORE UPDATE ON factory_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'Posted factory ledger entries are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fle_no_delete;
+      CREATE TRIGGER trg_fle_no_delete BEFORE DELETE ON factory_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'Posted factory ledger entries cannot be deleted.'); END;
+
+      -- factory_opening_balances triggers
+      DROP TRIGGER IF EXISTS trg_fob_cross_table_insert;
+      CREATE TRIGGER trg_fob_cross_table_insert BEFORE INSERT ON factory_opening_balances
+      BEGIN
+        SELECT RAISE(ABORT, 'Opening balance must start as active.') WHERE NEW.status != 'active';
+        SELECT RAISE(ABORT, 'Superseded opening balance must belong to same factory and be reversed.')
+        WHERE NEW.supersedes_opening_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM factory_opening_balances prev WHERE prev.id = NEW.supersedes_opening_id AND prev.factory_id = NEW.factory_id AND prev.status = 'reversed');
+        SELECT RAISE(ABORT, 'Opening payable ledger entry mismatch.')
+        WHERE NEW.payable_ledger_entry_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.payable_ledger_entry_id AND e.factory_id = NEW.factory_id AND e.source_type = 'opening_balance' AND e.source_id = NEW.id AND e.entry_type = 'opening_payable' AND e.bucket = 'payable' AND e.direction = 'credit' AND e.amount_paisa = NEW.opening_payable_paisa AND e.purchase_id IS NULL);
+        SELECT RAISE(ABORT, 'Opening advance ledger entry mismatch.')
+        WHERE NEW.advance_ledger_entry_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.advance_ledger_entry_id AND e.factory_id = NEW.factory_id AND e.source_type = 'opening_balance' AND e.source_id = NEW.id AND e.entry_type = 'opening_advance' AND e.bucket = 'advance' AND e.direction = 'debit' AND e.amount_paisa = NEW.opening_advance_paisa AND e.purchase_id IS NULL);
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fob_guard_update;
+      CREATE TRIGGER trg_fob_guard_update BEFORE UPDATE ON factory_opening_balances
+      BEGIN
+        SELECT RAISE(ABORT, 'Reversed opening balances are immutable.') WHERE OLD.status = 'reversed';
+        SELECT RAISE(ABORT, 'Opening balance fields are immutable.')
+        WHERE NEW.status != 'reversed' OR NEW.factory_id != OLD.factory_id OR NEW.effective_date != OLD.effective_date
+           OR NEW.opening_payable_paisa != OLD.opening_payable_paisa OR NEW.opening_advance_paisa != OLD.opening_advance_paisa
+           OR NEW.supersedes_opening_id IS NOT OLD.supersedes_opening_id OR NEW.payable_ledger_entry_id IS NOT OLD.payable_ledger_entry_id
+           OR NEW.advance_ledger_entry_id IS NOT OLD.advance_ledger_entry_id OR NEW.authorized_by_name != OLD.authorized_by_name OR NEW.created_at != OLD.created_at;
+        SELECT RAISE(ABORT, 'Reverse payable entry first.') WHERE OLD.payable_ledger_entry_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.reversal_of_entry_id = OLD.payable_ledger_entry_id);
+        SELECT RAISE(ABORT, 'Reverse advance entry first.') WHERE OLD.advance_ledger_entry_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.reversal_of_entry_id = OLD.advance_ledger_entry_id);
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fob_no_delete;
+      CREATE TRIGGER trg_fob_no_delete BEFORE DELETE ON factory_opening_balances
+      BEGIN SELECT RAISE(ABORT, 'Opening balance records cannot be deleted.'); END;
+
+      -- factory_inward_ledger_links triggers
+      DROP TRIGGER IF EXISTS trg_fill_cross_table_insert;
+      CREATE TRIGGER trg_fill_cross_table_insert BEFORE INSERT ON factory_inward_ledger_links
+      BEGIN
+        SELECT RAISE(ABORT, 'Inward link batch mismatch.') WHERE NOT EXISTS (SELECT 1 FROM inward_batches b WHERE b.id = NEW.inward_batch_id AND b.purchase_id = NEW.purchase_id AND b.factory_id = NEW.factory_id AND b.status = 'confirmed');
+        SELECT RAISE(ABORT, 'Inward link ledger mismatch.') WHERE NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.ledger_entry_id AND e.factory_id = NEW.factory_id AND e.purchase_id = NEW.purchase_id AND e.entry_type = 'inward_payable' AND e.bucket = 'payable' AND e.direction = 'credit' AND e.amount_paisa = NEW.computed_amount_paisa AND e.source_type = 'inward_batch' AND e.source_id = NEW.inward_batch_id);
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fill_no_update;
+      CREATE TRIGGER trg_fill_no_update BEFORE UPDATE ON factory_inward_ledger_links
+      BEGIN SELECT RAISE(ABORT, 'Inward ledger links are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fill_no_delete;
+      CREATE TRIGGER trg_fill_no_delete BEFORE DELETE ON factory_inward_ledger_links
+      BEGIN SELECT RAISE(ABORT, 'Inward ledger links cannot be deleted.'); END;
+
+      -- factory_inward_batch_reversals trigger (EXACT composite-key aggregated verification)
+      DROP TRIGGER IF EXISTS trg_fibr_cross_table_insert;
+      CREATE TRIGGER trg_fibr_cross_table_insert BEFORE INSERT ON factory_inward_batch_reversals
+      BEGIN
+        SELECT RAISE(ABORT, 'Inward reversal link/batch/location mismatch.')
+        WHERE NOT EXISTS (
+          SELECT 1 FROM factory_inward_ledger_links l
+          INNER JOIN inward_batches b ON b.id = l.inward_batch_id
+          WHERE l.id = NEW.inward_link_id AND l.inward_batch_id = NEW.inward_batch_id
+            AND l.purchase_id = NEW.purchase_id AND l.factory_id = NEW.factory_id
+            AND b.location_id = NEW.location_id
+            AND l.computed_amount_paisa = NEW.reversed_amount_paisa
+            AND b.total_received_pairs = NEW.reversed_pairs
+        );
+        SELECT RAISE(ABORT, 'Inward reversal stock transaction header mismatch.')
+        WHERE NOT EXISTS (
+          SELECT 1 FROM stock_transactions st
+          WHERE st.id = NEW.reversal_stock_tx_id
+            AND st.movement_type = 'factory_purchase_inward_reversal'
+            AND st.source_location_id = NEW.location_id
+            AND st.destination_location_id IS NULL
+            AND st.reference_no = NEW.reversal_no COLLATE NOCASE
+        );
+        SELECT RAISE(ABORT, 'Inward reversal stock line count mismatch.')
+        WHERE (
+          SELECT COUNT(*) FROM stock_transaction_lines stl
+          WHERE stl.transaction_id = NEW.reversal_stock_tx_id
+        ) != (
+          SELECT COUNT(*) FROM (
+            SELECT bl.design_id, bl.color_id, bsq.size
+            FROM inward_batch_lines bl
+            INNER JOIN inward_batch_size_quantities bsq ON bsq.batch_line_id = bl.id
+            WHERE bl.batch_id = NEW.inward_batch_id
+            GROUP BY bl.design_id, bl.color_id, bsq.size
+            HAVING SUM(bsq.received_pairs) > 0
+          )
+        );
+        SELECT RAISE(ABORT, 'Inward reversal stock lines do not match aggregated design/color/size/qty 1:1.')
+        WHERE EXISTS (
+          SELECT 1 FROM (
+            SELECT bl.design_id, bl.color_id, bsq.size, SUM(bsq.received_pairs) AS total_qty
+            FROM inward_batch_lines bl
+            INNER JOIN inward_batch_size_quantities bsq ON bsq.batch_line_id = bl.id
+            WHERE bl.batch_id = NEW.inward_batch_id
+            GROUP BY bl.design_id, bl.color_id, bsq.size
+            HAVING SUM(bsq.received_pairs) > 0
+          ) orig
+          WHERE (
+            SELECT COUNT(*) FROM stock_transaction_lines stl
+            WHERE stl.transaction_id = NEW.reversal_stock_tx_id
+              AND stl.design_id = orig.design_id
+              AND stl.color_id = orig.color_id
+              AND stl.location_id = NEW.location_id
+              AND stl.size = orig.size
+              AND stl.delta_pairs = -orig.total_qty
+          ) != 1
+        );
+        SELECT RAISE(ABORT, 'Inward reversal stock transaction line total mismatch.')
+        WHERE (
+          SELECT COALESCE(SUM(stl.delta_pairs), 0)
+          FROM stock_transaction_lines stl
+          WHERE stl.transaction_id = NEW.reversal_stock_tx_id
+        ) != -NEW.reversed_pairs;
+        SELECT RAISE(ABORT, 'Inward reversal ledger entry mismatch.')
+        WHERE NOT EXISTS (
+          SELECT 1 FROM factory_inward_ledger_links l
+          INNER JOIN factory_ledger_entries r ON r.id = NEW.reversal_ledger_entry_id
+          WHERE l.id = NEW.inward_link_id AND r.entry_type = 'reversal'
+            AND r.reversal_of_entry_id = l.ledger_entry_id AND r.factory_id = NEW.factory_id
+            AND r.purchase_id = NEW.purchase_id AND r.bucket = 'payable'
+            AND r.direction = 'debit' AND r.amount_paisa = NEW.reversed_amount_paisa
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fibr_no_update;
+      CREATE TRIGGER trg_fibr_no_update BEFORE UPDATE ON factory_inward_batch_reversals
+      BEGIN SELECT RAISE(ABORT, 'Inward batch reversals are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fibr_no_delete;
+      CREATE TRIGGER trg_fibr_no_delete BEFORE DELETE ON factory_inward_batch_reversals
+      BEGIN SELECT RAISE(ABORT, 'Inward batch reversals cannot be deleted.'); END;
+
+      -- factory_payments triggers
+      DROP TRIGGER IF EXISTS trg_fp_require_draft_insert;
+      CREATE TRIGGER trg_fp_require_draft_insert BEFORE INSERT ON factory_payments
+      BEGIN SELECT RAISE(ABORT, 'New payments must start as draft.') WHERE NEW.status != 'draft' OR NEW.ledger_entry_id IS NOT NULL OR NEW.reversal_ledger_entry_id IS NOT NULL; END;
+
+      DROP TRIGGER IF EXISTS trg_fp_no_delete_non_draft;
+      CREATE TRIGGER trg_fp_no_delete_non_draft BEFORE DELETE ON factory_payments
+      WHEN OLD.status != 'draft' BEGIN SELECT RAISE(ABORT, 'Only draft payments may be deleted.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fp_lock_terminal;
+      CREATE TRIGGER trg_fp_lock_terminal BEFORE UPDATE ON factory_payments
+      WHEN OLD.status IN ('bounced', 'cancelled', 'reversed') BEGIN SELECT RAISE(ABORT, 'Terminal payment records are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fp_guard_draft_transition;
+      CREATE TRIGGER trg_fp_guard_draft_transition BEFORE UPDATE ON factory_payments
+      WHEN OLD.status = 'draft' AND NEW.status != 'draft'
+      BEGIN
+        SELECT RAISE(ABORT, 'Core payment fields cannot change after draft.')
+        WHERE NEW.payment_no != OLD.payment_no OR NEW.idempotency_key != OLD.idempotency_key OR NEW.factory_id != OLD.factory_id
+           OR NEW.payment_kind != OLD.payment_kind OR NEW.method != OLD.method OR NEW.payment_date != OLD.payment_date
+           OR NEW.amount_paisa != OLD.amount_paisa OR NEW.reference_no != OLD.reference_no OR NEW.account_label != OLD.account_label
+           OR NEW.split_group_id IS NOT OLD.split_group_id OR NEW.entered_by_id != OLD.entered_by_id
+           OR NEW.entered_by_name != OLD.entered_by_name OR NEW.entered_by_role != OLD.entered_by_role OR NEW.created_at != OLD.created_at;
+        SELECT RAISE(ABORT, 'Invalid non-cheque draft transition.') WHERE OLD.method != 'cheque' AND NEW.status NOT IN ('posted', 'cancelled');
+        SELECT RAISE(ABORT, 'Cheque payments must enter pending_clearance before posting.') WHERE OLD.method = 'cheque' AND NEW.status NOT IN ('pending_clearance', 'cancelled');
+        SELECT RAISE(ABORT, 'Owner approval metadata required.') WHERE NEW.status IN ('posted', 'pending_clearance') AND (NEW.approved_by_id IS NULL OR NEW.approved_by_name IS NULL OR NEW.approved_at IS NULL);
+        SELECT RAISE(ABORT, 'Draft allocations must equal payment amount before posting/issuing.')
+        WHERE OLD.payment_kind = 'payable_settlement' AND NEW.status IN ('posted', 'pending_clearance')
+          AND (SELECT COALESCE(SUM(a.amount_paisa), 0) FROM factory_payment_allocations a WHERE a.payment_id = OLD.id AND a.status = 'draft') != OLD.amount_paisa;
+        SELECT RAISE(ABORT, 'Payment ledger entry mismatch on posting.')
+        WHERE NEW.status = 'posted' AND NOT EXISTS (
+          SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.ledger_entry_id AND e.factory_id = OLD.factory_id
+            AND e.source_type = 'factory_payment' AND e.source_id = OLD.id AND e.amount_paisa = OLD.amount_paisa
+            AND e.purchase_id IS NULL AND e.direction = 'debit'
+            AND ((OLD.payment_kind = 'payable_settlement' AND e.entry_type = 'payment_payable' AND e.bucket = 'payable') OR
+                 (OLD.payment_kind = 'advance'            AND e.entry_type = 'advance_payment' AND e.bucket = 'advance'))
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fp_guard_active_transitions;
+      CREATE TRIGGER trg_fp_guard_active_transitions BEFORE UPDATE ON factory_payments
+      WHEN OLD.status IN ('pending_clearance', 'posted')
+      BEGIN
+        SELECT RAISE(ABORT, 'Core payment fields are immutable after submission.')
+        WHERE NEW.payment_no != OLD.payment_no OR NEW.idempotency_key != OLD.idempotency_key OR NEW.factory_id != OLD.factory_id
+           OR NEW.payment_kind != OLD.payment_kind OR NEW.method != OLD.method OR NEW.payment_date != OLD.payment_date
+           OR NEW.amount_paisa != OLD.amount_paisa OR NEW.reference_no != OLD.reference_no OR NEW.account_label != OLD.account_label
+           OR NEW.split_group_id IS NOT OLD.split_group_id OR NEW.entered_by_id != OLD.entered_by_id
+           OR NEW.entered_by_name != OLD.entered_by_name OR NEW.entered_by_role != OLD.entered_by_role OR NEW.created_at != OLD.created_at;
+        SELECT RAISE(ABORT, 'Invalid pending_clearance transition.') WHERE OLD.status = 'pending_clearance' AND NEW.status NOT IN ('posted', 'bounced', 'cancelled');
+        SELECT RAISE(ABORT, 'Cleared cheque allocation total must equal payment amount.')
+        WHERE OLD.status = 'pending_clearance' AND OLD.payment_kind = 'payable_settlement' AND NEW.status = 'posted'
+          AND (SELECT COALESCE(SUM(a.amount_paisa), 0) FROM factory_payment_allocations a WHERE a.payment_id = OLD.id AND a.status = 'draft') != OLD.amount_paisa;
+        SELECT RAISE(ABORT, 'Cleared cheque ledger entry mismatch.')
+        WHERE OLD.status = 'pending_clearance' AND NEW.status = 'posted' AND NOT EXISTS (
+          SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.ledger_entry_id AND e.factory_id = OLD.factory_id
+            AND e.source_type = 'factory_payment' AND e.source_id = OLD.id AND e.amount_paisa = OLD.amount_paisa
+            AND e.purchase_id IS NULL AND e.direction = 'debit'
+            AND ((OLD.payment_kind = 'payable_settlement' AND e.entry_type = 'payment_payable' AND e.bucket = 'payable') OR
+                 (OLD.payment_kind = 'advance'            AND e.entry_type = 'advance_payment' AND e.bucket = 'advance'))
+        );
+        SELECT RAISE(ABORT, 'Posted payment may only reverse with matching reversal ledger entry.')
+        WHERE OLD.status = 'posted' AND (
+          NEW.status != 'reversed' OR NEW.ledger_entry_id IS NOT OLD.ledger_entry_id
+          OR NEW.approved_by_id IS NOT OLD.approved_by_id OR NEW.approved_by_name IS NOT OLD.approved_by_name
+          OR NEW.approved_at IS NOT OLD.approved_at
+          OR NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.id = NEW.reversal_ledger_entry_id AND r.entry_type = 'reversal' AND r.reversal_of_entry_id = OLD.ledger_entry_id AND r.factory_id = OLD.factory_id AND r.amount_paisa = OLD.amount_paisa)
+        );
+      END;
+
+      -- factory_payment_allocations triggers
+      DROP TRIGGER IF EXISTS trg_fpa_cross_table_insert;
+      CREATE TRIGGER trg_fpa_cross_table_insert BEFORE INSERT ON factory_payment_allocations
+      BEGIN
+        SELECT RAISE(ABORT, 'Allocations cannot be inserted directly as posted.') WHERE NEW.status = 'posted';
+        SELECT RAISE(ABORT, 'Draft allocations allowed only while payment is draft.')
+        WHERE NEW.status = 'draft' AND NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = NEW.payment_id AND fp.factory_id = NEW.factory_id AND fp.payment_kind = 'payable_settlement' AND fp.status = 'draft');
+        SELECT RAISE(ABORT, 'Allocated purchase invalid, draft, or different factory.')
+        WHERE NEW.purchase_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM purchases p WHERE p.id = NEW.purchase_id AND p.factory_id = NEW.factory_id AND p.status != 'draft');
+        SELECT RAISE(ABORT, 'Reversal allocation must mirror original posted allocation.')
+        WHERE NEW.status = 'reversed' AND NOT EXISTS (
+          SELECT 1 FROM factory_payment_allocations orig
+          INNER JOIN factory_ledger_entries rev_e ON rev_e.id = NEW.reversal_ledger_entry_id
+          WHERE orig.id = NEW.reversal_of_allocation_id AND orig.status = 'posted'
+            AND orig.payment_id = NEW.payment_id AND orig.factory_id = NEW.factory_id
+            AND orig.allocation_kind = NEW.allocation_kind AND orig.purchase_id IS NEW.purchase_id
+            AND orig.amount_paisa = NEW.amount_paisa AND rev_e.factory_id = NEW.factory_id
+            AND rev_e.entry_type = 'reversal' AND rev_e.bucket = 'payable' AND rev_e.direction = 'credit'
+            AND rev_e.reversal_of_entry_id = orig.ledger_entry_id
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fpa_no_delete_non_draft;
+      CREATE TRIGGER trg_fpa_no_delete_non_draft BEFORE DELETE ON factory_payment_allocations
+      WHEN OLD.status != 'draft' BEGIN SELECT RAISE(ABORT, 'Non-draft allocations cannot be deleted.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fpa_immutable_non_draft;
+      CREATE TRIGGER trg_fpa_immutable_non_draft BEFORE UPDATE ON factory_payment_allocations
+      WHEN OLD.status IN ('posted', 'reversed') BEGIN SELECT RAISE(ABORT, 'Posted/reversed allocations are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fpa_draft_to_posted_guard;
+      CREATE TRIGGER trg_fpa_draft_to_posted_guard BEFORE UPDATE ON factory_payment_allocations
+      WHEN OLD.status = 'draft' AND NEW.status = 'posted'
+      BEGIN
+        SELECT RAISE(ABORT, 'Allocation identity/amount locked on posting.')
+        WHERE NEW.payment_id != OLD.payment_id OR NEW.factory_id != OLD.factory_id OR NEW.allocation_kind != OLD.allocation_kind
+           OR NEW.purchase_id IS NOT OLD.purchase_id OR NEW.amount_paisa != OLD.amount_paisa
+           OR NEW.created_by_name != OLD.created_by_name OR NEW.created_at != OLD.created_at;
+        SELECT RAISE(ABORT, 'Allocation ledger entry mismatch.')
+        WHERE NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.ledger_entry_id AND e.factory_id = NEW.factory_id AND e.entry_type = 'payment_payable' AND e.bucket = 'payable' AND e.direction = 'debit' AND e.source_type = 'factory_payment' AND e.source_id = NEW.payment_id);
+      END;
+
+      -- factory_cheques triggers
+      DROP TRIGGER IF EXISTS trg_fc_cross_table_insert;
+      CREATE TRIGGER trg_fc_cross_table_insert BEFORE INSERT ON factory_cheques
+      BEGIN
+        SELECT RAISE(ABORT, 'New cheque must be issued_pending.') WHERE NEW.status != 'issued_pending';
+        SELECT RAISE(ABORT, 'Cheque must match pending_clearance cheque payment.')
+        WHERE NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = NEW.payment_id AND fp.method = 'cheque' AND fp.status = 'pending_clearance' AND fp.factory_id = NEW.factory_id AND fp.payment_kind = NEW.payment_kind AND fp.amount_paisa = NEW.amount_paisa);
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fc_no_delete;
+      CREATE TRIGGER trg_fc_no_delete BEFORE DELETE ON factory_cheques
+      BEGIN SELECT RAISE(ABORT, 'Cheque records cannot be deleted.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fc_guard_update;
+      CREATE TRIGGER trg_fc_guard_update BEFORE UPDATE ON factory_cheques
+      BEGIN
+        SELECT RAISE(ABORT, 'Terminal cheque status cannot be modified.') WHERE OLD.status IN ('cleared', 'bounced', 'cancelled');
+        SELECT RAISE(ABORT, 'Cheque identity/amount immutable.')
+        WHERE NEW.payment_id != OLD.payment_id OR NEW.factory_id != OLD.factory_id OR NEW.payment_kind != OLD.payment_kind
+           OR NEW.cheque_no != OLD.cheque_no OR NEW.bank_name != OLD.bank_name OR NEW.branch_name != OLD.branch_name
+           OR NEW.issue_date != OLD.issue_date OR NEW.due_date != OLD.due_date OR NEW.amount_paisa != OLD.amount_paisa;
+        SELECT RAISE(ABORT, 'Invalid cheque status transition.') WHERE OLD.status = 'issued_pending' AND NEW.status NOT IN ('cleared', 'bounced', 'cancelled');
+        SELECT RAISE(ABORT, 'Cheque cannot clear without posted payment and ledger entry.')
+        WHERE NEW.status = 'cleared' AND NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = OLD.payment_id AND fp.status = 'posted' AND fp.ledger_entry_id IS NOT NULL);
+        SELECT RAISE(ABORT, 'Bounced/cancelled cheque payment must match status with NULL ledger entry.')
+        WHERE NEW.status IN ('bounced', 'cancelled') AND NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = OLD.payment_id AND fp.status = NEW.status AND fp.ledger_entry_id IS NULL);
+      END;
+
+      -- factory_cheque_events triggers
+      DROP TRIGGER IF EXISTS trg_fce_enforce_sequence;
+      CREATE TRIGGER trg_fce_enforce_sequence BEFORE INSERT ON factory_cheque_events
+      BEGIN
+        SELECT RAISE(ABORT, 'Initial cheque event already exists or cheque is not issued_pending.')
+        WHERE NEW.from_status IS NULL AND (
+          EXISTS (SELECT 1 FROM factory_cheque_events WHERE cheque_id = NEW.cheque_id) OR
+          NOT EXISTS (SELECT 1 FROM factory_cheques c WHERE c.id = NEW.cheque_id AND c.status = 'issued_pending')
+        );
+        SELECT RAISE(ABORT, 'Out-of-order cheque event.')
+        WHERE NEW.from_status IS NOT NULL AND NEW.from_status IS NOT (SELECT to_status FROM factory_cheque_events WHERE cheque_id = NEW.cheque_id ORDER BY id DESC LIMIT 1);
+        SELECT RAISE(ABORT, 'Event to_status must match current cheque status.')
+        WHERE NEW.to_status IN ('cleared', 'bounced', 'cancelled') AND NOT EXISTS (SELECT 1 FROM factory_cheques c WHERE c.id = NEW.cheque_id AND c.status = NEW.to_status);
+        SELECT RAISE(ABORT, 'Reversal event requires cleared cheque and reversed payment.')
+        WHERE NEW.to_status = 'reversed' AND NOT EXISTS (SELECT 1 FROM factory_cheques c INNER JOIN factory_payments fp ON fp.id = c.payment_id WHERE c.id = NEW.cheque_id AND c.status = 'cleared' AND fp.status = 'reversed');
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fce_no_update;
+      CREATE TRIGGER trg_fce_no_update BEFORE UPDATE ON factory_cheque_events
+      BEGIN SELECT RAISE(ABORT, 'Cheque audit events are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fce_no_delete;
+      CREATE TRIGGER trg_fce_no_delete BEFORE DELETE ON factory_cheque_events
+      BEGIN SELECT RAISE(ABORT, 'Cheque audit events cannot be deleted.'); END;
+
+      -- factory_advance_adjustments triggers
+      DROP TRIGGER IF EXISTS trg_faa_cross_table_insert;
+      CREATE TRIGGER trg_faa_cross_table_insert BEFORE INSERT ON factory_advance_adjustments
+      BEGIN
+        SELECT RAISE(ABORT, 'New advance adjustment must be posted.') WHERE NEW.status != 'posted';
+        SELECT RAISE(ABORT, 'Target purchase invalid, draft, or different factory.')
+        WHERE NEW.target_purchase_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM purchases p WHERE p.id = NEW.target_purchase_id AND p.factory_id = NEW.factory_id AND p.status != 'draft');
+        SELECT RAISE(ABORT, 'Adjustment payable ledger entry mismatch.')
+        WHERE NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.payable_ledger_entry_id AND e.factory_id = NEW.factory_id AND e.source_type = 'advance_adjustment' AND e.source_id = NEW.id AND e.entry_type = 'advance_adjustment' AND e.bucket = 'payable' AND e.direction = 'debit' AND e.amount_paisa = NEW.amount_paisa AND e.purchase_id IS NEW.target_purchase_id);
+        SELECT RAISE(ABORT, 'Adjustment advance ledger entry mismatch.')
+        WHERE NOT EXISTS (SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.advance_ledger_entry_id AND e.factory_id = NEW.factory_id AND e.source_type = 'advance_adjustment' AND e.source_id = NEW.id AND e.entry_type = 'advance_adjustment' AND e.bucket = 'advance' AND e.direction = 'credit' AND e.amount_paisa = NEW.amount_paisa AND e.purchase_id IS NULL);
+      END;
+
+      DROP TRIGGER IF EXISTS trg_faa_no_delete;
+      CREATE TRIGGER trg_faa_no_delete BEFORE DELETE ON factory_advance_adjustments
+      BEGIN SELECT RAISE(ABORT, 'Advance adjustments cannot be deleted.'); END;
+
+      DROP TRIGGER IF EXISTS trg_faa_guard_update;
+      CREATE TRIGGER trg_faa_guard_update BEFORE UPDATE ON factory_advance_adjustments
+      BEGIN
+        SELECT RAISE(ABORT, 'Reversed advance adjustments immutable.') WHERE OLD.status = 'reversed';
+        SELECT RAISE(ABORT, 'Adjustment fields immutable or reversal entries mismatched.')
+        WHERE NEW.adjustment_no != OLD.adjustment_no OR NEW.idempotency_key != OLD.idempotency_key OR NEW.factory_id != OLD.factory_id
+           OR NEW.adjustment_date != OLD.adjustment_date OR NEW.allocation_kind != OLD.allocation_kind
+           OR NEW.target_purchase_id IS NOT OLD.target_purchase_id OR NEW.amount_paisa != OLD.amount_paisa
+           OR NEW.payable_ledger_entry_id != OLD.payable_ledger_entry_id OR NEW.advance_ledger_entry_id != OLD.advance_ledger_entry_id
+           OR NEW.created_by_name != OLD.created_by_name OR NEW.created_at != OLD.created_at OR NEW.status != 'reversed'
+           OR NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.id = NEW.reversal_payable_entry_id AND r.reversal_of_entry_id = OLD.payable_ledger_entry_id)
+           OR NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.id = NEW.reversal_advance_entry_id AND r.reversal_of_entry_id = OLD.advance_ledger_entry_id);
+      END;
+
+      -- factory_advance_allocations triggers
+      DROP TRIGGER IF EXISTS trg_fal_cross_table_insert;
+      CREATE TRIGGER trg_fal_cross_table_insert BEFORE INSERT ON factory_advance_allocations
+      BEGIN
+        SELECT RAISE(ABORT, 'Cannot consume on missing/reversed adjustment or wrong factory.')
+        WHERE NEW.entry_kind = 'consume' AND NOT EXISTS (SELECT 1 FROM factory_advance_adjustments adj WHERE adj.id = NEW.adjustment_id AND adj.factory_id = NEW.factory_id AND adj.status = 'posted');
+        SELECT RAISE(ABORT, 'Source ledger entry must be advance debit in same factory.')
+        WHERE NOT EXISTS (SELECT 1 FROM factory_ledger_entries se WHERE se.id = NEW.source_ledger_entry_id AND se.factory_id = NEW.factory_id AND se.bucket = 'advance' AND se.direction = 'debit');
+        SELECT RAISE(ABORT, 'Reversed advance source cannot be consumed.')
+        WHERE NEW.entry_kind = 'consume' AND EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.reversal_of_entry_id = NEW.source_ledger_entry_id);
+        SELECT RAISE(ABORT, 'Advance source payment invalid or not posted.')
+        WHERE NEW.source_kind = 'advance_payment' AND NOT EXISTS (SELECT 1 FROM factory_payments fp WHERE fp.id = NEW.source_payment_id AND fp.factory_id = NEW.factory_id AND fp.payment_kind = 'advance' AND fp.status = 'posted' AND fp.ledger_entry_id = NEW.source_ledger_entry_id);
+        SELECT RAISE(ABORT, 'Advance source opening balance invalid or inactive.')
+        WHERE NEW.source_kind = 'opening_advance' AND NOT EXISTS (SELECT 1 FROM factory_opening_balances ob WHERE ob.id = NEW.source_opening_balance_id AND ob.factory_id = NEW.factory_id AND ob.advance_ledger_entry_id = NEW.source_ledger_entry_id AND (NEW.entry_kind = 'reversal' OR ob.status = 'active'));
+        SELECT RAISE(ABORT, 'Reversal advance allocation must mirror original consume row.')
+        WHERE NEW.entry_kind = 'reversal' AND NOT EXISTS (
+          SELECT 1 FROM factory_advance_allocations orig
+          INNER JOIN factory_advance_adjustments adj ON adj.id = orig.adjustment_id
+          INNER JOIN factory_ledger_entries rev_e ON rev_e.id = NEW.reversal_ledger_entry_id
+          WHERE orig.id = NEW.reversal_of_alloc_id AND orig.entry_kind = 'consume'
+            AND orig.adjustment_id = NEW.adjustment_id AND orig.factory_id = NEW.factory_id
+            AND orig.source_kind = NEW.source_kind AND orig.source_payment_id IS NEW.source_payment_id
+            AND orig.source_opening_balance_id IS NEW.source_opening_balance_id
+            AND orig.source_ledger_entry_id = NEW.source_ledger_entry_id AND orig.amount_paisa = NEW.amount_paisa
+            AND rev_e.factory_id = NEW.factory_id AND rev_e.entry_type = 'reversal'
+            AND rev_e.bucket = 'advance' AND rev_e.direction = 'debit'
+            AND rev_e.reversal_of_entry_id = adj.advance_ledger_entry_id
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fal_no_update;
+      CREATE TRIGGER trg_fal_no_update BEFORE UPDATE ON factory_advance_allocations
+      BEGIN SELECT RAISE(ABORT, 'Advance source allocations are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fal_no_delete;
+      CREATE TRIGGER trg_fal_no_delete BEFORE DELETE ON factory_advance_allocations
+      BEGIN SELECT RAISE(ABORT, 'Advance source allocations cannot be deleted.'); END;
+
+      -- factory_deductions triggers
+      DROP TRIGGER IF EXISTS trg_fd_require_draft_insert;
+      CREATE TRIGGER trg_fd_require_draft_insert BEFORE INSERT ON factory_deductions
+      BEGIN
+        SELECT RAISE(ABORT, 'New deductions must start as draft.') WHERE NEW.status != 'draft' OR NEW.ledger_entry_id IS NOT NULL OR NEW.reversal_ledger_entry_id IS NOT NULL;
+        SELECT RAISE(ABORT, 'Deduction target purchase invalid, draft, or different factory.')
+        WHERE NEW.target_purchase_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM purchases p WHERE p.id = NEW.target_purchase_id AND p.factory_id = NEW.factory_id AND p.status != 'draft');
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fd_no_delete_non_draft;
+      CREATE TRIGGER trg_fd_no_delete_non_draft BEFORE DELETE ON factory_deductions
+      WHEN OLD.status != 'draft' BEGIN SELECT RAISE(ABORT, 'Non-draft deductions cannot be deleted.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fd_lock_terminal;
+      CREATE TRIGGER trg_fd_lock_terminal BEFORE UPDATE ON factory_deductions
+      WHEN OLD.status IN ('reversed', 'cancelled') BEGIN SELECT RAISE(ABORT, 'Terminal deduction records are immutable.'); END;
+
+      DROP TRIGGER IF EXISTS trg_fd_guard_draft_transition;
+      CREATE TRIGGER trg_fd_guard_draft_transition BEFORE UPDATE ON factory_deductions
+      WHEN OLD.status = 'draft' AND NEW.status != 'draft'
+      BEGIN
+        SELECT RAISE(ABORT, 'Invalid draft deduction transition.') WHERE NEW.status NOT IN ('posted', 'cancelled');
+        SELECT RAISE(ABORT, 'Deduction fields immutable on posting.')
+        WHERE NEW.deduction_no != OLD.deduction_no OR NEW.idempotency_key != OLD.idempotency_key OR NEW.factory_id != OLD.factory_id
+           OR NEW.deduction_date != OLD.deduction_date OR NEW.allocation_kind != OLD.allocation_kind
+           OR NEW.target_purchase_id IS NOT OLD.target_purchase_id OR NEW.amount_paisa != OLD.amount_paisa
+           OR NEW.reason != OLD.reason OR NEW.supporting_ref_type != OLD.supporting_ref_type
+           OR NEW.supporting_ref_id IS NOT OLD.supporting_ref_id OR NEW.supporting_ref_no != OLD.supporting_ref_no
+           OR NEW.entered_by_name != OLD.entered_by_name OR NEW.created_at != OLD.created_at;
+        SELECT RAISE(ABORT, 'Approved deduction requires metadata and matching debit ledger entry.')
+        WHERE NEW.status = 'posted' AND (
+          NEW.approved_by_name IS NULL OR NEW.approved_at IS NULL OR NOT EXISTS (
+            SELECT 1 FROM factory_ledger_entries e WHERE e.id = NEW.ledger_entry_id AND e.factory_id = NEW.factory_id
+              AND e.entry_type = 'deduction' AND e.bucket = 'payable' AND e.direction = 'debit'
+              AND e.amount_paisa = NEW.amount_paisa AND e.source_type = 'factory_deduction'
+              AND e.source_id = NEW.id AND e.purchase_id IS NEW.target_purchase_id
+          )
+        );
+      END;
+
+      DROP TRIGGER IF EXISTS trg_fd_guard_posted;
+      CREATE TRIGGER trg_fd_guard_posted BEFORE UPDATE ON factory_deductions
+      WHEN OLD.status = 'posted'
+      BEGIN
+        SELECT RAISE(ABORT, 'Posted deduction immutable or reversal entry mismatch.')
+        WHERE NEW.deduction_no != OLD.deduction_no OR NEW.idempotency_key != OLD.idempotency_key OR NEW.factory_id != OLD.factory_id
+           OR NEW.deduction_date != OLD.deduction_date OR NEW.allocation_kind != OLD.allocation_kind
+           OR NEW.target_purchase_id IS NOT OLD.target_purchase_id OR NEW.amount_paisa != OLD.amount_paisa
+           OR NEW.reason != OLD.reason OR NEW.supporting_ref_type != OLD.supporting_ref_type
+           OR NEW.supporting_ref_id IS NOT OLD.supporting_ref_id OR NEW.supporting_ref_no != OLD.supporting_ref_no
+           OR NEW.ledger_entry_id IS NOT OLD.ledger_entry_id OR NEW.entered_by_name != OLD.entered_by_name
+           OR NEW.approved_by_name IS NOT OLD.approved_by_name OR NEW.approved_at IS NOT OLD.approved_at
+           OR NEW.created_at != OLD.created_at OR NEW.status != 'reversed'
+           OR NOT EXISTS (SELECT 1 FROM factory_ledger_entries r WHERE r.id = NEW.reversal_ledger_entry_id AND r.entry_type = 'reversal' AND r.reversal_of_entry_id = OLD.ledger_entry_id AND r.factory_id = OLD.factory_id AND r.amount_paisa = OLD.amount_paisa);
+      END;
+    `,
+    afterSql: (db: Database.Database) => {
+      // Idempotent automatic backfill of all eligible historical confirmed inward batches
+      const batches = db
+        .prepare("SELECT id FROM inward_batches WHERE status = 'confirmed' ORDER BY id ASC")
+        .all() as Array<{ id: number }>
+
+      const existingLinkStmt = db.prepare(
+        'SELECT id FROM factory_inward_ledger_links WHERE inward_batch_id = ?'
+      )
+      const insLedger = db.prepare(
+        `INSERT INTO factory_ledger_entries (
+           entry_no, idempotency_key, factory_id, entry_date, entry_type,
+           bucket, direction, amount_paisa, description, source_type,
+           source_id, source_ref, purchase_id, reversal_of_entry_id,
+           created_by_id, created_by_name, created_by_role, created_at
+         ) VALUES (?, ?, ?, ?, 'inward_payable', 'payable', 'credit', ?, ?, 'inward_batch', ?, ?, ?, NULL, 'system-migration-v5', 'Migration v5 Backfill', 'owner', ?)`
+      )
+      const insLink = db.prepare(
+        `INSERT INTO factory_inward_ledger_links (
+           inward_batch_id, purchase_id, factory_id, ledger_entry_id,
+           computed_amount_paisa, origin, created_at
+         ) VALUES (?, ?, ?, ?, ?, 'migration_v5_backfill', ?)`
+      )
+
+      const now = new Date().toISOString()
+      for (const b of batches) {
+        const already = existingLinkStmt.get(b.id)
+        if (already) continue
+
+        const verified = computeVerifiedInwardAmountPaisa(db, b.id)
+        const entryNo = `FL-BF-${String(verified.batchId).padStart(6, '0')}`
+        const idemKey = `backfill:inward_batch:${verified.batchId}`
+        const description = `Historical inward backfill: ${verified.batchNo} (${verified.purchaseNo}, ${verified.totalReceivedPairs} pairs)`
+
+        const res = insLedger.run(
+          entryNo,
+          idemKey,
+          verified.factoryId,
+          verified.receivingDate,
+          verified.totalAmountPaisa,
+          description,
+          verified.batchId,
+          verified.batchNo,
+          verified.purchaseId,
+          now
+        )
+        const ledgerEntryId = Number(res.lastInsertRowid)
+        insLink.run(
+          verified.batchId,
+          verified.purchaseId,
+          verified.factoryId,
+          ledgerEntryId,
+          verified.totalAmountPaisa,
+          now
+        )
+      }
+    }
   }
 ]
 
@@ -694,16 +1646,19 @@ export function runMigrations(
   )
 
   for (const migration of pending) {
-    const rebuildsStockTx = migration.version === 3 || migration.version === 4
+    const rebuildsStockTx =
+      migration.version === 3 || migration.version === 4 || migration.version === 5
     if (rebuildsStockTx) {
       db.pragma('foreign_keys = OFF')
     }
     try {
       const applyTx = db.transaction(() => {
+        migration.beforeSql?.(db)
         db.exec(migration.sql)
+        migration.afterSql?.(db)
         insertMigration.run(migration.version, migration.name, new Date().toISOString())
       })
-      applyTx()
+      applyTx.immediate()
     } finally {
       if (rebuildsStockTx) {
         db.pragma('foreign_keys = ON')

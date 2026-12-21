@@ -53,6 +53,48 @@ const api: AfErpApi = {
     listExceptions: () => ipcRenderer.invoke('damaged:list'),
     createException: (input) => ipcRenderer.invoke('damaged:create', input),
     reverseException: (input) => ipcRenderer.invoke('damaged:reverse', input)
+  },
+  factoryLedger: {
+    getSummary: (factoryId) => ipcRenderer.invoke('factory-ledger:summary', factoryId),
+    getStatement: (filter) => ipcRenderer.invoke('factory-ledger:statement', filter),
+    listPurchaseOutstandings: (factoryId) =>
+      ipcRenderer.invoke('factory-ledger:purchase-outstandings', factoryId),
+    listAdvanceSources: (factoryId) =>
+      ipcRenderer.invoke('factory-ledger:advance-sources', factoryId),
+    listOpeningBalances: (factoryId) =>
+      ipcRenderer.invoke('factory-ledger:opening-list', factoryId),
+    setOpeningBalance: (input) => ipcRenderer.invoke('factory-ledger:opening-set', input),
+    reverseOpeningBalance: (input) => ipcRenderer.invoke('factory-ledger:opening-reverse', input),
+    listPayments: (factoryId) => ipcRenderer.invoke('factory-ledger:payments-list', factoryId),
+    createPaymentDraft: (input) => ipcRenderer.invoke('factory-ledger:payment-create-draft', input),
+    createSplitPaymentDraft: (input) =>
+      ipcRenderer.invoke('factory-ledger:payment-create-split', input),
+    cancelDraftPayment: (paymentId) =>
+      ipcRenderer.invoke('factory-ledger:payment-cancel-draft', paymentId),
+    approvePayment: (paymentId) => ipcRenderer.invoke('factory-ledger:payment-approve', paymentId),
+    reversePayment: (input) => ipcRenderer.invoke('factory-ledger:payment-reverse', input),
+    listCheques: (factoryId) => ipcRenderer.invoke('factory-ledger:cheques-list', factoryId),
+    issueCheque: (input) => ipcRenderer.invoke('factory-ledger:cheque-issue', input),
+    transitionCheque: (input) => ipcRenderer.invoke('factory-ledger:cheque-transition', input),
+    listAdvanceAdjustments: (factoryId) =>
+      ipcRenderer.invoke('factory-ledger:adjustments-list', factoryId),
+    postAdvanceAdjustment: (input) =>
+      ipcRenderer.invoke('factory-ledger:adjustment-post', input),
+    reverseAdvanceAdjustment: (input) =>
+      ipcRenderer.invoke('factory-ledger:adjustment-reverse', input),
+    listDeductions: (factoryId) => ipcRenderer.invoke('factory-ledger:deductions-list', factoryId),
+    createDeductionDraft: (input) =>
+      ipcRenderer.invoke('factory-ledger:deduction-create-draft', input),
+    cancelDraftDeduction: (deductionId) =>
+      ipcRenderer.invoke('factory-ledger:deduction-cancel-draft', deductionId),
+    approveDeduction: (deductionId) =>
+      ipcRenderer.invoke('factory-ledger:deduction-approve', deductionId),
+    reverseDeduction: (input) => ipcRenderer.invoke('factory-ledger:deduction-reverse', input),
+    listInwardLinks: (factoryId) => ipcRenderer.invoke('factory-ledger:inward-links', factoryId),
+    reverseInwardBatch: (input) => ipcRenderer.invoke('factory-ledger:inward-reverse', input),
+    reconcile: (factoryId) => ipcRenderer.invoke('factory-ledger:reconcile', factoryId),
+    exportPdf: (filter) => ipcRenderer.invoke('factory-ledger:export-pdf', filter),
+    printStatement: (filter) => ipcRenderer.invoke('factory-ledger:print', filter)
   }
 }
 

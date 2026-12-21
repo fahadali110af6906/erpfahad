@@ -44,6 +44,8 @@ function formatMovement(type: MovementType): string {
       return 'Warehouse → Shop'
     case 'factory_purchase_inward':
       return 'Purchase Inward'
+    case 'factory_purchase_inward_reversal':
+      return 'Inward Reversal'
     case 'damaged_stock_loss':
       return 'Damaged / Wasted Loss'
     case 'damaged_stock_reversal':

@@ -45,6 +45,36 @@ import {
   listDamagedExceptions,
   reverseDamagedException
 } from './database/damagedRepository'
+import {
+  approveAndPostDeduction,
+  approveAndPostPayment,
+  cancelDraftDeduction,
+  cancelDraftPayment,
+  createDeductionDraft,
+  createPaymentDraft,
+  createSplitPaymentDraft,
+  getFactoryBalanceSummary,
+  getFactoryStatement,
+  issueCheque,
+  listAdvanceAdjustments,
+  listAdvanceSources,
+  listCheques,
+  listDeductions,
+  listInwardLedgerLinks,
+  listOpeningBalances,
+  listPayments,
+  listPurchaseOutstandings,
+  postAdvanceAdjustment,
+  reconcileFactoryLedger,
+  reverseAdvanceAdjustment,
+  reverseDeduction,
+  reverseInwardBatch,
+  reverseOpeningBalance,
+  reversePayment,
+  setOpeningBalance,
+  transitionCheque
+} from './database/factoryLedgerRepository'
+import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
 import { getCurrentSessionUser } from './services/authSession'
 import { importProductImage } from './services/imageStorage'
@@ -475,6 +505,271 @@ function registerIpcHandlers(): void {
   ipcMain.handle('damaged:reverse', (_event, rawInput: unknown) => {
     try {
       return { ok: true, data: reverseDamagedException(getDatabase(), rawInput as never) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 08 — Unified Factory Ledger IPC handlers
+  ipcMain.handle('factory-ledger:summary', (_event, rawFactoryId: unknown) => {
+    try {
+      const factoryId = Number(rawFactoryId)
+      if (!Number.isInteger(factoryId) || factoryId <= 0) {
+        return { ok: false, error: 'Invalid factory ID.' }
+      }
+      return { ok: true, data: getFactoryBalanceSummary(getDatabase(), factoryId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:statement', (_event, rawFilter: unknown) => {
+    try {
+      return { ok: true, data: getFactoryStatement(getDatabase(), (rawFilter ?? {}) as Record<string, unknown>) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:purchase-outstandings', (_event, rawFactoryId: unknown) => {
+    try {
+      const factoryId = Number(rawFactoryId)
+      if (!Number.isInteger(factoryId) || factoryId <= 0) return { ok: false, error: 'Invalid factory ID.' }
+      return { ok: true, data: listPurchaseOutstandings(getDatabase(), factoryId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:advance-sources', (_event, rawFactoryId: unknown) => {
+    try {
+      const factoryId = Number(rawFactoryId)
+      if (!Number.isInteger(factoryId) || factoryId <= 0) return { ok: false, error: 'Invalid factory ID.' }
+      return { ok: true, data: listAdvanceSources(getDatabase(), factoryId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:opening-list', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listOpeningBalances(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:opening-set', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: setOpeningBalance(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:opening-reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reverseOpeningBalance(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payments-list', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listPayments(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payment-create-draft', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createPaymentDraft(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payment-create-split', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createSplitPaymentDraft(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payment-cancel-draft', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid payment ID.' }
+      return { ok: true, data: cancelDraftPayment(getDatabase(), id) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payment-approve', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid payment ID.' }
+      return { ok: true, data: approveAndPostPayment(getDatabase(), id) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:payment-reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reversePayment(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:cheques-list', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listCheques(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:cheque-issue', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: issueCheque(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:cheque-transition', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: transitionCheque(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:adjustments-list', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listAdvanceAdjustments(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:adjustment-post', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: postAdvanceAdjustment(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:adjustment-reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reverseAdvanceAdjustment(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:deductions-list', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listDeductions(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:deduction-create-draft', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: createDeductionDraft(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:deduction-cancel-draft', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid deduction ID.' }
+      return { ok: true, data: cancelDraftDeduction(getDatabase(), id) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:deduction-approve', (_event, rawId: unknown) => {
+    try {
+      const id = Number(rawId)
+      if (!Number.isInteger(id) || id <= 0) return { ok: false, error: 'Invalid deduction ID.' }
+      return { ok: true, data: approveAndPostDeduction(getDatabase(), id) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:deduction-reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reverseDeduction(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:inward-links', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: listInwardLedgerLinks(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:inward-reverse', (_event, rawInput: unknown) => {
+    try {
+      return { ok: true, data: reverseInwardBatch(getDatabase(), rawInput) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:reconcile', (_event, rawFactoryId: unknown) => {
+    try {
+      const fid = rawFactoryId ? Number(rawFactoryId) : undefined
+      return { ok: true, data: reconcileFactoryLedger(getDatabase(), fid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:export-pdf', async (_event, rawFilter: unknown) => {
+    try {
+      const statement = getFactoryStatement(
+        getDatabase(),
+        (rawFilter ?? {}) as Record<string, unknown>
+      )
+      return { ok: true, data: await exportFactoryStatementPdf(mainWindow, statement) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('factory-ledger:print', async (_event, rawFilter: unknown) => {
+    try {
+      const statement = getFactoryStatement(
+        getDatabase(),
+        (rawFilter ?? {}) as Record<string, unknown>
+      )
+      await printFactoryStatement(statement)
+      return { ok: true, data: true }
     } catch (err) {
       return formatError(err)
     }

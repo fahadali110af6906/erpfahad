@@ -25,6 +25,7 @@ import {
   type SavePurchaseInput
 } from '../../shared/purchase'
 import { requireOwnerRole } from '../services/authSession'
+import { postInwardBatchPayable } from './factoryLedgerRepository'
 
 // Ensure foreign_keys is temporarily OFF ONLY while Migration v3 rebuilds stock_transactions
 // (Already handled safely inside db.ts via runMigrations? Let's verify in db.ts!)
@@ -827,10 +828,13 @@ export function receiveInwardBatch(
       `UPDATE purchases SET total_received_pairs = ?, status = ?, updated_at = ? WHERE id = ?`
     ).run(newTotalReceived, newStatus, now, purchase.id)
 
+    // 5. Phase 08 — Atomically post factory payable ledger entry & inward link
+    postInwardBatchPayable(db, batchId, user, 'live_inward')
+
     return batchId
   })
 
-  const createdBatchId = tx()
+  const createdBatchId = tx.immediate()
   const updatedPurchase = getPurchaseById(db, purchase.id)!
   return updatedPurchase.inwardBatches.find((b) => b.id === createdBatchId)!
 }

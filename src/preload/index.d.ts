@@ -33,6 +33,32 @@ import type {
   SaveFactoryInput,
   SavePurchaseInput
 } from '../shared/purchase'
+import type {
+  AdvanceSourceRow,
+  FactoryAdvanceAdjustmentRecord,
+  FactoryBalanceSummary,
+  FactoryChequeRecord,
+  FactoryDeductionRecord,
+  FactoryLedgerReconciliationResult,
+  FactoryOpeningBalanceRecord,
+  FactoryPaymentRecord,
+  FactoryStatementFilter,
+  FactoryStatementResult,
+  InwardBatchLedgerLinkRecord,
+  IssueChequeInput,
+  OpeningBalanceInput,
+  PostAdvanceAdjustmentInput,
+  PurchaseOutstandingRow,
+  ReverseAdvanceAdjustmentInput,
+  ReverseDeductionInput,
+  ReverseInwardBatchInput,
+  ReverseOpeningBalanceInput,
+  ReversePaymentInput,
+  SaveDeductionDraftInput,
+  SavePaymentDraftInput,
+  SplitPaymentDraftInput,
+  TransitionChequeInput
+} from '../shared/factoryLedger'
 
 export interface AppInfo {
   name: string
@@ -116,6 +142,79 @@ export interface DamagedBridgeApi {
   ) => Promise<CatalogApiResult<DamagedExceptionRecord>>
 }
 
+export interface FactoryLedgerBridgeApi {
+  getSummary: (factoryId: number) => Promise<CatalogApiResult<FactoryBalanceSummary>>
+  getStatement: (
+    filter: Partial<FactoryStatementFilter>
+  ) => Promise<CatalogApiResult<FactoryStatementResult>>
+  listPurchaseOutstandings: (
+    factoryId: number
+  ) => Promise<CatalogApiResult<PurchaseOutstandingRow[]>>
+  listAdvanceSources: (factoryId: number) => Promise<CatalogApiResult<AdvanceSourceRow[]>>
+  listOpeningBalances: (
+    factoryId?: number
+  ) => Promise<CatalogApiResult<FactoryOpeningBalanceRecord[]>>
+  setOpeningBalance: (
+    input: OpeningBalanceInput
+  ) => Promise<CatalogApiResult<FactoryOpeningBalanceRecord>>
+  reverseOpeningBalance: (
+    input: ReverseOpeningBalanceInput
+  ) => Promise<CatalogApiResult<FactoryOpeningBalanceRecord>>
+  listPayments: (factoryId?: number) => Promise<CatalogApiResult<FactoryPaymentRecord[]>>
+  createPaymentDraft: (
+    input: SavePaymentDraftInput
+  ) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  createSplitPaymentDraft: (input: SplitPaymentDraftInput) => Promise<
+    CatalogApiResult<{
+      splitGroupId: string
+      payablePayment: FactoryPaymentRecord
+      advancePayment: FactoryPaymentRecord
+    }>
+  >
+  cancelDraftPayment: (paymentId: number) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  approvePayment: (paymentId: number) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  reversePayment: (input: ReversePaymentInput) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  listCheques: (factoryId?: number) => Promise<CatalogApiResult<FactoryChequeRecord[]>>
+  issueCheque: (input: IssueChequeInput) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  transitionCheque: (
+    input: TransitionChequeInput
+  ) => Promise<CatalogApiResult<FactoryPaymentRecord>>
+  listAdvanceAdjustments: (
+    factoryId?: number
+  ) => Promise<CatalogApiResult<FactoryAdvanceAdjustmentRecord[]>>
+  postAdvanceAdjustment: (
+    input: PostAdvanceAdjustmentInput
+  ) => Promise<CatalogApiResult<FactoryAdvanceAdjustmentRecord>>
+  reverseAdvanceAdjustment: (
+    input: ReverseAdvanceAdjustmentInput
+  ) => Promise<CatalogApiResult<FactoryAdvanceAdjustmentRecord>>
+  listDeductions: (factoryId?: number) => Promise<CatalogApiResult<FactoryDeductionRecord[]>>
+  createDeductionDraft: (
+    input: SaveDeductionDraftInput
+  ) => Promise<CatalogApiResult<FactoryDeductionRecord>>
+  cancelDraftDeduction: (deductionId: number) => Promise<CatalogApiResult<FactoryDeductionRecord>>
+  approveDeduction: (deductionId: number) => Promise<CatalogApiResult<FactoryDeductionRecord>>
+  reverseDeduction: (
+    input: ReverseDeductionInput
+  ) => Promise<CatalogApiResult<FactoryDeductionRecord>>
+  listInwardLinks: (
+    factoryId?: number
+  ) => Promise<CatalogApiResult<InwardBatchLedgerLinkRecord[]>>
+  reverseInwardBatch: (input: ReverseInwardBatchInput) => Promise<
+    CatalogApiResult<{
+      reversalId: number
+      reversalNo: string
+      stockTxId: number
+      ledgerEntryId: number
+    }>
+  >
+  reconcile: (factoryId?: number) => Promise<CatalogApiResult<FactoryLedgerReconciliationResult>>
+  exportPdf: (
+    filter: Partial<FactoryStatementFilter>
+  ) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
+  printStatement: (filter: Partial<FactoryStatementFilter>) => Promise<CatalogApiResult<boolean>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -127,6 +226,7 @@ export interface AfErpApi {
   stock: StockBridgeApi
   purchase: PurchaseBridgeApi
   damaged: DamagedBridgeApi
+  factoryLedger: FactoryLedgerBridgeApi
 }
 
 declare global {

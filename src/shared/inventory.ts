@@ -8,6 +8,7 @@ export const MovementTypeSchema = z.enum([
   'transfer_shop_to_warehouse',
   'transfer_warehouse_to_shop',
   'factory_purchase_inward',
+  'factory_purchase_inward_reversal',
   'damaged_stock_loss',
   'damaged_stock_reversal'
 ])
@@ -191,6 +192,7 @@ export const StockFilterSchema = z.object({
       'transfer_shop_to_warehouse',
       'transfer_warehouse_to_shop',
       'factory_purchase_inward',
+      'factory_purchase_inward_reversal',
       'damaged_stock_loss',
       'damaged_stock_reversal'
     ])
