@@ -7,10 +7,11 @@ import {
   type UserWithPermissionsDto
 } from '../../../../shared/auth'
 import { useAuthStore } from '../../stores/authStore'
+import AuditTrailTab from './AuditTrailTab.vue'
 
 const authStore = useAuthStore()
 
-type SettingsTab = 'users' | 'permissions' | 'security' | 'my-password'
+type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'my-password'
 
 const activeTab = ref<SettingsTab>(authStore.isOwner ? 'users' : 'my-password')
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -348,7 +349,7 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
       <div>
         <h2 class="st-title">System Settings — Access Control &amp; Security</h2>
         <p class="st-sub">
-          Inside existing System Settings ribbon tile · Audit Trail UI reserved for Subphase 9.4
+          Inside existing System Settings ribbon tile · Role-based access, security &amp; audit trail
         </p>
       </div>
     </div>
@@ -383,6 +384,16 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
         @click="activeTab = 'security'"
       >
         Security Settings
+      </button>
+      <button
+        v-if="authStore.isOwner"
+        type="button"
+        role="tab"
+        class="st-tab"
+        :class="{ active: activeTab === 'audit' }"
+        @click="activeTab = 'audit'"
+      >
+        Audit Trail
       </button>
       <button
         type="button"
@@ -594,6 +605,9 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
         </div>
       </div>
     </div>
+
+    <!-- AUDIT TRAIL TAB (Owner-only) -->
+    <AuditTrailTab v-else-if="activeTab === 'audit' && authStore.isOwner" :users="users" />
 
     <!-- MY PASSWORD TAB (Owner & Salesman) -->
     <div v-else class="st-card" style="max-width: 480px">
