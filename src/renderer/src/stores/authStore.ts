@@ -12,6 +12,7 @@ import type { RibbonModuleId } from '../data/demoData'
 
 export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
+  const initError = ref<string | null>(null)
   const needsOwnerSetup = ref(false)
   const session = ref<PublicSessionDto | null>(null)
   const lastAuthError = ref<string | null>(null)
@@ -20,6 +21,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   let cleanupLockedListener: (() => void) | null = null
   let lastHeartbeatSentMs = 0
+  let heartbeatInFlight = false
 
   const isAuthenticated = computed(() => session.value !== null)
   const isOwner = computed(() => session.value?.role === 'owner')
@@ -59,10 +61,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function initialize(): Promise<void> {
     clearError()
+    initError.value = null
     if (!window.afErp?.auth) {
-      initialized.value = true
-      needsOwnerSetup.value = false
       session.value = null
+      needsOwnerSetup.value = false
+      initError.value = 'Desktop authentication bridge is unavailable.'
+      initialized.value = true
       return
     }
 
@@ -74,22 +78,43 @@ export const useAuthStore = defineStore('auth', () => {
       })
     }
 
-    const [bootRes, meRes] = await Promise.all([
-      window.afErp.auth.getBootstrapStatus(),
-      window.afErp.auth.me()
-    ])
+    try {
+      const [bootRes, meRes] = await Promise.all([
+        window.afErp.auth.getBootstrapStatus(),
+        window.afErp.auth.me()
+      ])
 
-    if (bootRes.ok && bootRes.data) {
+      if (!bootRes.ok || !bootRes.data || !meRes.ok) {
+        session.value = null
+        initError.value = 'Unable to verify authentication state. Please retry.'
+        return
+      }
+
       needsOwnerSetup.value = bootRes.data.needsOwnerSetup
+      session.value = meRes.data ?? null
+    } catch {
+      session.value = null
+      initError.value = 'Unable to verify authentication state. Please retry.'
+    } finally {
+      initialized.value = true
     }
-    session.value = meRes.ok ? (meRes.data ?? null) : null
-    initialized.value = true
   }
 
   async function refreshSession(): Promise<void> {
-    if (!window.afErp?.auth) return
-    const meRes = await window.afErp.auth.me()
-    session.value = meRes.ok ? (meRes.data ?? null) : null
+    if (!window.afErp?.auth) {
+      session.value = null
+      return
+    }
+    try {
+      const meRes = await window.afErp.auth.me()
+      if (!meRes.ok) {
+        session.value = null
+        return
+      }
+      session.value = meRes.data ?? null
+    } catch {
+      session.value = null
+    }
   }
 
   async function setupOwner(
@@ -172,21 +197,35 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function sendHeartbeat(): void {
+  async function sendHeartbeat(force = false): Promise<void> {
     if (!window.afErp?.auth || !session.value || session.value.locked) return
+    if (heartbeatInFlight) return
     const now = Date.now()
-    if (now - lastHeartbeatSentMs < 30_000) return
+    if (!force && now - lastHeartbeatSentMs < 30_000) return
+
     lastHeartbeatSentMs = now
-    window.afErp.auth
-      .heartbeat()
-      .then((res) => {
-        if (res.ok) {
-          session.value = res.data ?? null
+    heartbeatInFlight = true
+    try {
+      const res = await window.afErp.auth.heartbeat()
+      if (res.ok) {
+        session.value = res.data ?? null
+        if (!session.value) {
+          lastAuthError.value = 'Your session is no longer active. Please sign in again.'
         }
-      })
-      .catch(() => {
-        // ignore transient errors; main process enforces fail-closed guards
-      })
+        return
+      }
+      // Unsuccessful response -> verify authoritatively via auth:me, fail closed if missing/invalid
+      await refreshSession()
+      if (!session.value) {
+        lastAuthError.value = 'Your session could not be verified. Please sign in again.'
+      }
+    } catch {
+      // Rejected IPC -> fail closed immediately; never keep a stale authenticated session
+      session.value = null
+      lastAuthError.value = 'Connection lost while verifying session. Please sign in again.'
+    } finally {
+      heartbeatInFlight = false
+    }
   }
 
   async function changeOwnPassword(
@@ -229,6 +268,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     initialized,
+    initError,
     needsOwnerSetup,
     session,
     lastAuthError,

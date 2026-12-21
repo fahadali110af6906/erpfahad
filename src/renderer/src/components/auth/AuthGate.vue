@@ -190,6 +190,33 @@ async function handleForceChangeSubmit(): Promise<void> {
       </div>
     </section>
 
+    <!-- Recoverable Startup Verification Failure (Fail-Closed) -->
+    <section v-else-if="authStore.initError" class="auth-card">
+      <div class="auth-card-header">
+        <img :src="afLogo" alt="AF Shoes Logo" class="auth-logo" />
+        <div>
+          <h1 class="auth-title">Authentication Unavailable</h1>
+          <p class="auth-sub">Unable to confirm your sign-in status</p>
+        </div>
+      </div>
+      <div class="auth-card-body">
+        <div class="auth-alert auth-alert-danger" role="alert">
+          {{ authStore.initError }}
+        </div>
+        <button
+          type="button"
+          class="auth-btn auth-btn-primary auth-btn-full"
+          @click="authStore.initialize()"
+        >
+          Retry Connection
+        </button>
+      </div>
+      <div class="auth-card-footer">
+        <span>ERP shell locked until verified</span>
+        <span>AF Shoes ERP v6.0</span>
+      </div>
+    </section>
+
     <!-- First-Time Owner Setup (Step 1 of 2) -->
     <section v-else-if="activeMode === 'setup'" class="auth-card auth-card-wide">
       <div class="auth-card-header">
