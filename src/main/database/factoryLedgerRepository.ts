@@ -3599,7 +3599,25 @@ export function reconcileFactoryLedger(
         if (p.status === 'pending_clearance' && chq.status !== 'issued_pending') {
           pushErr({
             code: 'CHEQUE_PAYMENT_STATUS_MISMATCH',
-            message: `Cheque #${chq.chequeNo} status "${chq.status}" mismatches payment "${p.status}".`,
+            message: `Cheque #${chq.chequeNo} status "${chq.status}" mismatches payment "${p.status}" (expected "issued_pending").`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (p.status === 'bounced' && chq.status !== 'bounced') {
+          pushErr({
+            code: 'CHEQUE_PAYMENT_STATUS_MISMATCH',
+            message: `Payment "${p.payment_no}" is "bounced" but cheque #${chq.chequeNo} is "${chq.status}" (expected "bounced").`,
+            factoryId: p.factory_id,
+            paymentId: p.id,
+            chequeId: chq.id
+          })
+        }
+        if (p.status === 'cancelled' && chq.status !== 'cancelled') {
+          pushErr({
+            code: 'CHEQUE_PAYMENT_STATUS_MISMATCH',
+            message: `Payment "${p.payment_no}" is "cancelled" but cheque #${chq.chequeNo} is "${chq.status}" (expected "cancelled").`,
             factoryId: p.factory_id,
             paymentId: p.id,
             chequeId: chq.id

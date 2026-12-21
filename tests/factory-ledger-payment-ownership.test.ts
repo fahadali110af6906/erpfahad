@@ -18,7 +18,8 @@ import {
   postAdvanceAdjustment,
   reconcileFactoryLedger,
   reversePayment,
-  setOpeningBalance
+  setOpeningBalance,
+  transitionCheque
 } from '../src/main/database/factoryLedgerRepository'
 import { setSessionUserForTesting } from '../src/main/services/authSession'
 import { createDefaultPackingConfig } from '../src/shared/catalog'
@@ -351,5 +352,91 @@ describe('Phase 08 — 10 Payment & Source Ownership Corruption Tests', () => {
     const recon = reconcileFactoryLedger(db, f1.id)
     expect(recon.ok).toBe(false)
     expect(recon.issues.some((i) => i.code === 'ORPHAN_PAYMENT_LEDGER' && i.ledgerEntryId === orphanId)).toBe(true)
+  })
+
+  it('11. detects payment bounced but cheque cancelled (and passes valid bounced pair)', () => {
+    const { f1 } = seedBase()
+    const cp = createPaymentDraft(db, {
+      paymentNo: 'CHQ-BNC-1',
+      idempotencyKey: 'chq-bnc-1-123456',
+      factoryId: f1.id,
+      paymentKind: 'advance',
+      method: 'cheque',
+      paymentDate: '2026-08-05',
+      amountPaisa: 300_000,
+      allocations: []
+    })
+    const issued = issueCheque(db, {
+      paymentId: cp.id,
+      chequeNo: 'BNC-100',
+      bankName: 'HBL',
+      issueDate: '2026-08-05',
+      dueDate: '2026-08-10'
+    })
+    transitionCheque(db, {
+      chequeId: issued.cheque!.id,
+      toStatus: 'bounced',
+      eventDate: '2026-08-10',
+      reason: 'NSF'
+    })
+    // Valid bounced pair passes
+    expect(reconcileFactoryLedger(db, f1.id).ok).toBe(true)
+
+    // Corrupt cheque status to cancelled while payment stays bounced
+    db.exec('DROP TRIGGER trg_fc_guard_update')
+    db.prepare("UPDATE factory_cheques SET status = 'cancelled' WHERE id = ?").run(issued.cheque!.id)
+    const recon = reconcileFactoryLedger(db, f1.id)
+    expect(recon.ok).toBe(false)
+    expect(
+      recon.issues.some(
+        (i) =>
+          i.code === 'CHEQUE_PAYMENT_STATUS_MISMATCH' &&
+          i.paymentId === cp.id &&
+          i.chequeId === issued.cheque!.id
+      )
+    ).toBe(true)
+  })
+
+  it('12. detects payment cancelled but cheque bounced (and passes valid cancelled pair)', () => {
+    const { f1 } = seedBase()
+    const cp = createPaymentDraft(db, {
+      paymentNo: 'CHQ-CNC-1',
+      idempotencyKey: 'chq-cnc-1-123456',
+      factoryId: f1.id,
+      paymentKind: 'advance',
+      method: 'cheque',
+      paymentDate: '2026-08-05',
+      amountPaisa: 300_000,
+      allocations: []
+    })
+    const issued = issueCheque(db, {
+      paymentId: cp.id,
+      chequeNo: 'CNC-100',
+      bankName: 'MCB',
+      issueDate: '2026-08-05',
+      dueDate: '2026-08-10'
+    })
+    transitionCheque(db, {
+      chequeId: issued.cheque!.id,
+      toStatus: 'cancelled',
+      eventDate: '2026-08-10',
+      reason: 'Recalled'
+    })
+    // Valid cancelled pair passes
+    expect(reconcileFactoryLedger(db, f1.id).ok).toBe(true)
+
+    // Corrupt cheque status to bounced while payment stays cancelled
+    db.exec('DROP TRIGGER trg_fc_guard_update')
+    db.prepare("UPDATE factory_cheques SET status = 'bounced' WHERE id = ?").run(issued.cheque!.id)
+    const recon = reconcileFactoryLedger(db, f1.id)
+    expect(recon.ok).toBe(false)
+    expect(
+      recon.issues.some(
+        (i) =>
+          i.code === 'CHEQUE_PAYMENT_STATUS_MISMATCH' &&
+          i.paymentId === cp.id &&
+          i.chequeId === issued.cheque!.id
+      )
+    ).toBe(true)
   })
 })
