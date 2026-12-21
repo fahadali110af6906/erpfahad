@@ -144,7 +144,23 @@ export function verifyLoginCredentials(
     throw new AuthServiceError('INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR)
   }
 
-  // Enforce active lockout even if correct password is supplied.
+  // Disabled account: ALWAYS return generic invalid-credentials error BEFORE lockout
+  // checks or expensive scrypt verification (Decision B). No account-state mutation.
+  if (!user.isActive) {
+    appendAuditEvent(db, {
+      actorUserId: user.id,
+      actorUsername: user.username,
+      actorRole: user.role,
+      eventType: 'auth.login.failure',
+      targetType: 'user',
+      targetId: user.id,
+      outcome: 'failure',
+      details: { reason: 'account_disabled' }
+    })
+    throw new AuthServiceError('INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR)
+  }
+
+  // Enforce active lockout even if correct password is supplied (active accounts only).
   // If lockout has expired, evaluate the new attempt as a fresh 5-attempt cycle
   // purely in memory first — database mutation happens atomically with audit commit.
   let effectiveAttempts = user.failedLoginAttempts
@@ -173,21 +189,6 @@ export function verifyLoginCredentials(
 
   // Expensive scrypt verification executes STRICTLY outside any SQLite transaction.
   const passwordOk = verifyPassword(parsed.data.password, user.passwordHash)
-
-  // Disabled account: NEVER disclose disabled status (Decision B); no state mutation.
-  if (!user.isActive) {
-    appendAuditEvent(db, {
-      actorUserId: user.id,
-      actorUsername: user.username,
-      actorRole: user.role,
-      eventType: 'auth.login.failure',
-      targetType: 'user',
-      targetId: user.id,
-      outcome: 'failure',
-      details: { reason: 'account_disabled' }
-    })
-    throw new AuthServiceError('INVALID_CREDENTIALS', GENERIC_LOGIN_ERROR)
-  }
 
   if (!passwordOk) {
     const nextAttempts = effectiveAttempts + 1

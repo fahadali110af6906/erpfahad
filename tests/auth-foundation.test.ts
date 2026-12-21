@@ -936,4 +936,91 @@ describe('Phase 09 Subphase 9.1 — Owner Bootstrap, Triggers & Auth Service', (
       db.close()
     }
   })
+
+  it('Decision B: disabled account with active OR expired lockout always returns generic INVALID_CREDENTIALS without state mutation', () => {
+    const db = makeFreshV6Db()
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+
+      const salesman = insertSalesmanUser(db, {
+        displayName: 'Disabled Salesman',
+        username: 'disabled.locked',
+        passwordHash: hashPassword('SalesPass!2026'),
+        createdByUserId: owner.id
+      })
+
+      // Trigger active 15-minute lockout on salesman, then deactivate account
+      const t0 = Date.parse('2026-12-21T12:00:00.000Z')
+      for (let i = 1; i <= 5; i++) {
+        try {
+          verifyLoginCredentials(
+            db,
+            { username: 'disabled.locked', password: 'WrongPassword!1' },
+            t0 + i * 1000
+          )
+        } catch {
+          // expected
+        }
+      }
+      updateUserActiveStatus(db, salesman.id, false)
+
+      const before = findUserById(db, salesman.id)!
+      expect(before.isActive).toBe(false)
+      expect(before.failedLoginAttempts).toBe(5)
+      expect(before.lockedUntilUtc).not.toBeNull()
+      expect(before.lastLoginAt).toBeNull()
+
+      // A. Disabled + ACTIVE lockout -> INVALID_CREDENTIALS (NOT ACCOUNT_LOCKED)
+      try {
+        verifyLoginCredentials(
+          db,
+          { username: 'disabled.locked', password: 'SalesPass!2026' },
+          t0 + 60_000
+        )
+        expect.fail('Disabled account must return generic INVALID_CREDENTIALS')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthServiceError)
+        expect((err as AuthServiceError).code).toBe('INVALID_CREDENTIALS')
+        expect((err as AuthServiceError).message).toBe('Invalid username or password. Please try again.')
+      }
+
+      // B. Disabled + EXPIRED lockout -> same generic INVALID_CREDENTIALS
+      const afterExpiry = t0 + AUTH_POLICY.LOCKOUT_DURATION_MINUTES * 60_000 + 30_000
+      try {
+        verifyLoginCredentials(
+          db,
+          { username: 'disabled.locked', password: 'SalesPass!2026' },
+          afterExpiry
+        )
+        expect.fail('Disabled account must return generic INVALID_CREDENTIALS')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthServiceError)
+        expect((err as AuthServiceError).code).toBe('INVALID_CREDENTIALS')
+        expect((err as AuthServiceError).message).toBe('Invalid username or password. Please try again.')
+      }
+
+      // C. State untouched across both attempts
+      const after = findUserById(db, salesman.id)!
+      expect(after.failedLoginAttempts).toBe(before.failedLoginAttempts)
+      expect(after.lockedUntilUtc).toBe(before.lockedUntilUtc)
+      expect(after.lastLoginAt).toBeNull()
+
+      // D. Audit log records two auth.login.failure events with reason=account_disabled
+      const auditRows = db
+        .prepare(
+          `SELECT event_type, outcome, details_json FROM auth_audit_logs
+           WHERE target_id = ? AND json_extract(details_json, '$.reason') = 'account_disabled'`
+        )
+        .all(salesman.id) as Array<{ event_type: string; outcome: string; details_json: string }>
+      expect(auditRows).toHaveLength(2)
+      expect(auditRows.every((r) => r.event_type === 'auth.login.failure' && r.outcome === 'failure')).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
 })
