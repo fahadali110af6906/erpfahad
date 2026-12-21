@@ -362,8 +362,12 @@ function verifyActiveInDatabase(session: ActiveSession): void {
   }
 
   let record: ReturnType<typeof findUserById>
+  let refreshedPermissions: Set<PermissionKey> | null = null
   try {
     record = findUserById(db, session.userId)
+    if (record && record.isActive) {
+      refreshedPermissions = loadEffectivePermissionsForUser(db, record.id, record.role)
+    }
   } catch {
     activeSession = null
     cleanupSessionTimers()
@@ -373,7 +377,7 @@ function verifyActiveInDatabase(session: ActiveSession): void {
     )
   }
 
-  if (!record || !record.isActive) {
+  if (!record || !record.isActive || !refreshedPermissions) {
     activeSession = null
     cleanupSessionTimers()
     throw new AuthorizationError(
@@ -381,10 +385,11 @@ function verifyActiveInDatabase(session: ActiveSession): void {
       'Session invalidated: account is inactive or no longer exists.'
     )
   }
-  // Keep runtime role/permissions synchronized with authoritative DB state
+
+  // Only mutate active session after ALL authoritative DB lookups succeed
   session.role = record.role
   session.mustChangePassword = record.mustChangePassword
-  session.permissions = loadEffectivePermissionsForUser(db, record.id, record.role)
+  session.permissions = refreshedPermissions
 }
 
 export function requireAuthenticated(

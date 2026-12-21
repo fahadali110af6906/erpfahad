@@ -475,6 +475,74 @@ describe('Phase 09 Subphase 9.2 — Fail-Closed RBAC & Factory Ledger Owner-Only
     }
   })
 
+  it('fails closed (AUTH_DB_UNAVAILABLE) when user lookup succeeds but user_permissions query throws', () => {
+    const { db } = makeDb()
+    attachSessionDatabase(() => db)
+    try {
+      const { owner } = bootstrapFirstOwner(db, {
+        displayName: 'Fahad Ali',
+        username: 'owner',
+        password: 'StrongOwnerPassword!2026',
+        confirmPassword: 'StrongOwnerPassword!2026'
+      })
+      const salesman = createSalesmanAccount(db, owner.id, {
+        displayName: 'Bilal Sales',
+        username: 'bilal.sales',
+        temporaryPassword: 'TempPassword!2026',
+        confirmPassword: 'TempPassword!2026'
+      })
+      changeOwnPassword(db, salesman.id, {
+        currentPassword: 'TempPassword!2026',
+        newPassword: 'BilalNewPassword!2026',
+        confirmPassword: 'BilalNewPassword!2026'
+      })
+
+      startAuthenticatedSession(db, { ...salesman, mustChangePassword: false })
+      expect(requirePermission('catalog.view', 'Catalog Check').userId).toBe(salesman.id)
+
+      // Drop user_permissions table so findUserById succeeds while loadEffectivePermissionsForUser throws
+      db.exec('DROP TABLE user_permissions;')
+      try {
+        requirePermission('catalog.view', 'Broken Permissions Check')
+        expect.fail('Must fail closed when user_permissions query throws')
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthorizationError)
+        expect((err as AuthorizationError).code).toBe('AUTH_DB_UNAVAILABLE')
+        expect((err as Error).message).not.toMatch(/sqlite|no such table|user_permissions/i)
+      }
+      expect(getCurrentSession()).toBeNull()
+
+      // Restore table -> old session MUST NOT revive
+      db.exec(`
+        CREATE TABLE user_permissions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+          permission_key TEXT NOT NULL,
+          granted_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+          granted_at TEXT NOT NULL,
+          UNIQUE (user_id, permission_key)
+        );
+      `)
+      expect(getCurrentSession()).toBeNull()
+      try {
+        requirePermission('catalog.view', 'After Perm Recovery')
+        expect.fail('Old session must not revive')
+      } catch (err) {
+        expect((err as AuthorizationError).code).toBe('UNAUTHENTICATED')
+      }
+
+      // Explicit new login after recovery works cleanly
+      const verified = verifyLoginCredentials(db, {
+        username: 'bilal.sales',
+        password: 'BilalNewPassword!2026'
+      })
+      startAuthenticatedSession(db, verified)
+      expect(getCurrentSession()?.userId).toBe(salesman.id)
+    } finally {
+      db.close()
+    }
+  })
+
   it('supports Owner user mgmt, immutable username, forced reset, security timeout, audit query, and recovery consumption', () => {
     const { db } = makeDb()
     try {
