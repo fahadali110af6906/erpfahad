@@ -221,6 +221,14 @@ const api: AfErpApi = {
     listLedger: () => ipcRenderer.invoke('raw-material:ledger-list'),
     getFactoryStatement: (factoryId) => ipcRenderer.invoke('raw-material:factory-statement', factoryId),
     getValuationSummary: () => ipcRenderer.invoke('raw-material:valuation-summary')
+  },
+  production: {
+    listOrders: () => ipcRenderer.invoke('production:orders-list'),
+    createOrder: (input) => ipcRenderer.invoke('production:order-create', input),
+    linkMaterialIssue: (input) => ipcRenderer.invoke('production:material-link', input),
+    receiveFinishedGoods: (input) => ipcRenderer.invoke('production:receive-goods', input),
+    recordCost: (input) => ipcRenderer.invoke('production:record-cost', input),
+    getReport: () => ipcRenderer.invoke('production:report')
   }
 }
 

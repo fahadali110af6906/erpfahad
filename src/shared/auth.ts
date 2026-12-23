@@ -54,7 +54,9 @@ export const DELEGABLE_PERMISSION_KEYS = [
   'cash_bank.voucher.draft',
   // Phase 13 — Raw Material Management (delegable view/draft)
   'raw_material.view',
-  'raw_material.draft'
+  'raw_material.draft',
+  // Phase 14 — Production & Work Orders (delegable view)
+  'production.view'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
@@ -126,7 +128,11 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'raw_material.issue.manage',
   'raw_material.return.manage',
   'raw_material.wastage.approve',
-  'raw_material.adjust.approve'
+  'raw_material.adjust.approve',
+  // Phase 14 — Strictly Owner-only, non-delegable
+  'production.manage',
+  'production.receive',
+  'production.cost.approve'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]

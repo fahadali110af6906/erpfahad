@@ -2702,6 +2702,146 @@ const MIGRATIONS: Migration[] = [
         ins.run(code, name, now)
       }
     }
+  },
+  {
+    version: 11,
+    name: 'create_production_schema',
+    sql: `
+      -- 1. Production / Work Orders (strictly unified factories.id & strict 6/12-pair packing)
+      CREATE TABLE IF NOT EXISTS production_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_no TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        packing_type TEXT NOT NULL CHECK (packing_type IN ('6-pair', '12-pair')),
+        planned_packets INTEGER NOT NULL CHECK (planned_packets > 0),
+        planned_pairs INTEGER NOT NULL CHECK (planned_pairs > 0),
+        received_packets INTEGER NOT NULL DEFAULT 0 CHECK (received_packets >= 0 AND received_packets <= planned_packets),
+        received_pairs INTEGER NOT NULL DEFAULT 0 CHECK (received_pairs >= 0 AND received_pairs <= planned_pairs),
+        labor_rate_per_pair_paisa INTEGER NOT NULL DEFAULT 0 CHECK (labor_rate_per_pair_paisa >= 0),
+        order_date TEXT NOT NULL,
+        expected_completion_date TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'in_production' CHECK (
+          status IN ('draft', 'in_production', 'partially_received', 'completed', 'cancelled')
+        ),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_prod_orders_factory ON production_orders(factory_id, order_date);
+
+      -- 2. Owner-Configurable BOM / Material Requirements per Work Order
+      CREATE TABLE IF NOT EXISTS production_order_boms (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        material_id INTEGER NOT NULL,
+        qty_per_pair_milli INTEGER NOT NULL CHECK (qty_per_pair_milli > 0),
+        planned_qty_milli INTEGER NOT NULL CHECK (planned_qty_milli > 0),
+        unit_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (unit_cost_paisa >= 0),
+        UNIQUE(order_id, material_id),
+        FOREIGN KEY (order_id) REFERENCES production_orders(id) ON DELETE RESTRICT,
+        FOREIGN KEY (material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT
+      );
+
+      -- 3. Links Phase 13 Raw Material Factory Issues to Production Orders (each issue linked once)
+      CREATE TABLE IF NOT EXISTS production_material_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        issue_id INTEGER NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (order_id) REFERENCES production_orders(id) ON DELETE RESTRICT,
+        FOREIGN KEY (issue_id) REFERENCES raw_material_factory_issues(id) ON DELETE RESTRICT
+      );
+
+      -- 4. Traceable Finished-Goods Receipts (strict complete packets + unique stock_tx_id)
+      CREATE TABLE IF NOT EXISTS production_finished_receipts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receipt_no TEXT NOT NULL UNIQUE,
+        order_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        receipt_date TEXT NOT NULL,
+        packing_type TEXT NOT NULL CHECK (packing_type IN ('6-pair', '12-pair')),
+        packet_count INTEGER NOT NULL CHECK (packet_count > 0),
+        total_pairs INTEGER NOT NULL CHECK (total_pairs > 0),
+        stock_tx_id INTEGER NOT NULL UNIQUE,
+        labor_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (labor_cost_paisa >= 0),
+        material_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (material_cost_paisa >= 0),
+        total_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_cost_paisa >= 0),
+        unit_cost_per_pair_paisa INTEGER NOT NULL DEFAULT 0 CHECK (unit_cost_per_pair_paisa >= 0),
+        reference_no TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(order_id, reference_no COLLATE NOCASE),
+        FOREIGN KEY (order_id) REFERENCES production_orders(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (stock_tx_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT
+      );
+
+      -- 5. Approved Production Cost Records (Labor / Material Deduction / Other Cost)
+      CREATE TABLE IF NOT EXISTS production_cost_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        cost_type TEXT NOT NULL CHECK (cost_type IN ('labor', 'material_deduction', 'other_cost')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        effective_date TEXT NOT NULL,
+        reference_no TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'approved' CHECK (status IN ('approved', 'reversed')),
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(order_id, cost_type, reference_no COLLATE NOCASE),
+        FOREIGN KEY (order_id) REFERENCES production_orders(id) ON DELETE RESTRICT
+      );
+
+      -- 6. Expand user_permissions delegable-only triggers for Phase 14 keys
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 

@@ -488,6 +488,26 @@ export interface RawMaterialBridgeApi {
   getValuationSummary: () => Promise<CatalogApiResult<MaterialValuationSummary>>
 }
 
+import type {
+  CreateProductionOrderInput,
+  LinkProductionIssueInput,
+  ProductionOrderRecord,
+  ProductionReportRow,
+  ReceiveFinishedGoodsInput,
+  RecordProductionCostInput
+} from '../shared/production'
+
+export interface ProductionBridgeApi {
+  listOrders: () => Promise<CatalogApiResult<ProductionOrderRecord[]>>
+  createOrder: (input: CreateProductionOrderInput) => Promise<CatalogApiResult<ProductionOrderRecord>>
+  linkMaterialIssue: (input: LinkProductionIssueInput) => Promise<CatalogApiResult<ProductionOrderRecord>>
+  receiveFinishedGoods: (
+    input: ReceiveFinishedGoodsInput
+  ) => Promise<CatalogApiResult<ProductionOrderRecord>>
+  recordCost: (input: RecordProductionCostInput) => Promise<CatalogApiResult<ProductionOrderRecord>>
+  getReport: () => Promise<CatalogApiResult<ProductionReportRow[]>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -510,6 +530,7 @@ export interface AfErpApi {
   receipts: CustomerReceiptBridgeApi
   cashBank: CashBankBridgeApi
   rawMaterials: RawMaterialBridgeApi
+  production: ProductionBridgeApi
 }
 
 declare global {

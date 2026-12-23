@@ -151,6 +151,20 @@ import {
   ReceiveMaterialPurchaseInputSchema,
   ReturnOrConsumeMaterialInputSchema
 } from '../shared/rawMaterials'
+import {
+  createProductionOrder,
+  getProductionReport,
+  linkMaterialIssueToOrder,
+  listProductionOrders,
+  receiveFinishedGoods,
+  recordProductionCost
+} from './database/productionRepository'
+import {
+  CreateProductionOrderInputSchema,
+  LinkProductionIssueInputSchema,
+  ReceiveFinishedGoodsInputSchema,
+  RecordProductionCostInputSchema
+} from '../shared/production'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1308,6 +1322,68 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('raw_material.view', 'Raw Material Valuation Summary')
       return { ok: true, data: getMaterialValuationSummary(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 14 — Production & Factory Material Accounting IPC handlers
+  ipcMain.handle('production:orders-list', () => {
+    try {
+      requirePermission('production.view', 'List Production Orders')
+      return { ok: true, data: listProductionOrders(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('production:order-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Production Order')
+      return {
+        ok: true,
+        data: createProductionOrder(getDatabase(), CreateProductionOrderInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('production:material-link', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Link Material Issue to Order')
+      return {
+        ok: true,
+        data: linkMaterialIssueToOrder(getDatabase(), LinkProductionIssueInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('production:receive-goods', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Receive Production Finished Goods')
+      return {
+        ok: true,
+        data: receiveFinishedGoods(getDatabase(), ReceiveFinishedGoodsInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('production:record-cost', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Record Production Cost')
+      return {
+        ok: true,
+        data: recordProductionCost(getDatabase(), RecordProductionCostInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('production:report', () => {
+    try {
+      requirePermission('production.view', 'Get Production Report')
+      return { ok: true, data: getProductionReport(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }
