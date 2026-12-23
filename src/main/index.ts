@@ -223,6 +223,8 @@ import {
   CreateDeliveryPersonInputSchema,
   TransitionDeliveryStatusInputSchema
 } from '../shared/delivery'
+import { getErpExecutiveAnalytics } from './database/reportsRepository'
+import { ReportDateRangeSchema } from '../shared/reports'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1729,6 +1731,19 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('delivery.view', 'Get Delivery Person Report')
       return { ok: true, data: getDeliveryPersonReport(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 19 — Unified Reports & Business Analytics (Owner-only financial visibility)
+  ipcMain.handle('reports:executive', (_event, rawRange: unknown) => {
+    try {
+      requireOwner('View Executive ERP Reports')
+      return {
+        ok: true,
+        data: getErpExecutiveAnalytics(getDatabase(), ReportDateRangeSchema.parse(rawRange ?? {}))
+      }
     } catch (err) {
       return formatError(err)
     }

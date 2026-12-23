@@ -64,6 +64,8 @@ export const useAuthStore = defineStore('auth', () => {
         return isOwner.value || hasPermission('cash_bank.view')
       case 'cargo-bilty':
         return isOwner.value || hasPermission('delivery.view')
+      case 'reports-bi':
+        return isOwner.value
       case 'system-settings':
         return true // Salesman always has access to My Password tab
       default:

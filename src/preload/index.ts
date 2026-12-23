@@ -264,6 +264,9 @@ const api: AfErpApi = {
     assignPerson: (input) => ipcRenderer.invoke('delivery:job-assign', input),
     transitionStatus: (input) => ipcRenderer.invoke('delivery:job-transition', input),
     getPersonReport: () => ipcRenderer.invoke('delivery:person-report')
+  },
+  reports: {
+    getExecutiveAnalytics: (range) => ipcRenderer.invoke('reports:executive', range)
   }
 }
 

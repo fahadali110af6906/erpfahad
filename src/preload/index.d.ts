@@ -585,6 +585,12 @@ export interface DeliveryBridgeApi {
   getPersonReport: () => Promise<CatalogApiResult<DeliveryPersonReportRow[]>>
 }
 
+import type { ErpExecutiveAnalytics, ReportDateRange } from '../shared/reports'
+
+export interface ReportsBridgeApi {
+  getExecutiveAnalytics: (range?: ReportDateRange) => Promise<CatalogApiResult<ErpExecutiveAnalytics>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -612,6 +618,7 @@ export interface AfErpApi {
   repairs: RepairBridgeApi
   clearance: ClearanceBridgeApi
   delivery: DeliveryBridgeApi
+  reports: ReportsBridgeApi
 }
 
 declare global {
