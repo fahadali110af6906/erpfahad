@@ -270,6 +270,10 @@ export function approveClearanceRecord(
        (transaction_id, design_id, color_id, location_id, size, delta_pairs, packing_type_ref, packet_count_ref, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
+    const decBal = db.prepare(
+      `UPDATE stock_balances SET quantity_pairs = quantity_pairs - ?, updated_at = ?
+       WHERE design_id = ? AND color_id = ? AND location_id = ? AND size = ?`
+    )
     for (const s of sizeDist) {
       insLine.run(
         stockTxId,
@@ -282,6 +286,7 @@ export function approveClearanceRecord(
         c.packet_count,
         now
       )
+      decBal.run(s.pairs, now, c.design_id, c.color_id, c.location_id, s.size)
     }
 
     let dedId: number | null = null
@@ -423,6 +428,12 @@ export function reverseClearanceRecord(
        (transaction_id, design_id, color_id, location_id, size, delta_pairs, packing_type_ref, packet_count_ref, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
+    const upsertBal = db.prepare(
+      `INSERT INTO stock_balances (design_id, color_id, location_id, size, quantity_pairs, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(design_id, color_id, location_id, size)
+       DO UPDATE SET quantity_pairs = quantity_pairs + excluded.quantity_pairs, updated_at = excluded.updated_at`
+    )
     for (const s of sizeDist) {
       insLine.run(
         revStockTxId,
@@ -435,6 +446,7 @@ export function reverseClearanceRecord(
         c.packet_count,
         now
       )
+      upsertBal.run(c.design_id, c.color_id, c.location_id, s.size, s.pairs, now)
     }
 
     let revLedgerId: number | null = null

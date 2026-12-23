@@ -420,6 +420,12 @@ export function receiveFinishedGoods(
        (transaction_id, design_id, color_id, location_id, size, delta_pairs, packing_type_ref, packet_count_ref, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
+    const upsertBal = db.prepare(
+      `INSERT INTO stock_balances (design_id, color_id, location_id, size, quantity_pairs, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(design_id, color_id, location_id, size)
+       DO UPDATE SET quantity_pairs = quantity_pairs + excluded.quantity_pairs, updated_at = excluded.updated_at`
+    )
     for (const s of sizeDist) {
       insertLine.run(
         stockTxId,
@@ -432,6 +438,7 @@ export function receiveFinishedGoods(
         input.packetCount,
         now
       )
+      upsertBal.run(order.design_id, order.color_id, input.locationId, s.size, s.pairs, now)
     }
 
     const laborCostPaisa = totalPairs * order.labor_rate_per_pair_paisa
