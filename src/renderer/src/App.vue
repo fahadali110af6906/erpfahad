@@ -10,6 +10,8 @@ import StockInventoryHub from './components/inventory/StockInventoryHub.vue'
 import SizeMatrixView from './components/inventory/SizeMatrixView.vue'
 import FactoryPurchaseHub from './components/purchase/FactoryPurchaseHub.vue'
 import SystemSettingsHub from './components/settings/SystemSettingsHub.vue'
+import CustomersHub from './components/customers/CustomersHub.vue'
+import SalesInvoicesHub from './components/sales/SalesInvoicesHub.vue'
 import AuthGate from './components/auth/AuthGate.vue'
 import LockOverlay from './components/auth/LockOverlay.vue'
 import StatusBar from './components/StatusBar.vue'
@@ -89,6 +91,8 @@ onBeforeUnmount(() => {
         <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
         <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
         <FactoryPurchaseHub v-else-if="store.activeModuleId === 'factory-purchase'" />
+        <CustomersHub v-else-if="store.activeModuleId === 'dealers-retailers'" />
+        <SalesInvoicesHub v-else-if="store.activeModuleId === 'invoices-billing'" />
         <SystemSettingsHub v-else-if="store.activeModuleId === 'system-settings'" />
         <PlannedModuleView v-else />
       </main>

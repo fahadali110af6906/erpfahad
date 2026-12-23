@@ -52,6 +52,14 @@ export const useAuthStore = defineStore('auth', () => {
         return hasPermission('stock.view')
       case 'factory-purchase':
         return hasPermission('factory.view') || hasPermission('purchase.view')
+      case 'dealers-retailers':
+        return hasPermission('customer.view') || hasPermission('customer_ledger.view')
+      case 'invoices-billing':
+        return (
+          hasPermission('sales.invoice.view') ||
+          hasPermission('sales.invoice.draft.create') ||
+          hasPermission('sales.invoice.approve')
+        )
       case 'system-settings':
         return true // Salesman always has access to My Password tab
       default:

@@ -148,6 +148,29 @@ const api: AfErpApi = {
     validateRestore: (input) => ipcRenderer.invoke('backup:validate-restore', input),
     executeRestore: (input) => ipcRenderer.invoke('backup:execute-restore', input),
     runHealthCheck: () => ipcRenderer.invoke('backup:run-health-check')
+  },
+  customer: {
+    list: (filter) => ipcRenderer.invoke('customer:list', filter),
+    get: (id) => ipcRenderer.invoke('customer:get', id),
+    create: (input) => ipcRenderer.invoke('customer:create', input),
+    update: (input) => ipcRenderer.invoke('customer:update', input),
+    setStatus: (id, status) => ipcRenderer.invoke('customer:set-status', id, status),
+    getStatement: (filter) => ipcRenderer.invoke('customer-ledger:get', filter),
+    exportStatementPdf: (filter) => ipcRenderer.invoke('customer-ledger:export-pdf', filter),
+    reconcile: (customerId) => ipcRenderer.invoke('customer-ledger:reconcile', customerId),
+    stageImport: (input) => ipcRenderer.invoke('customer-import:stage', input),
+    commitImport: (batchId) => ipcRenderer.invoke('customer-import:commit', batchId)
+  },
+  sales: {
+    list: (filter) => ipcRenderer.invoke('sales:invoice-list', filter),
+    get: (id) => ipcRenderer.invoke('sales:invoice-get', id),
+    saveDraft: (input) => ipcRenderer.invoke('sales:invoice-save-draft', input),
+    approve: (invoiceId) => ipcRenderer.invoke('sales:invoice-approve', invoiceId),
+    rejectDraft: (input) => ipcRenderer.invoke('sales:invoice-reject-draft', input),
+    reviseRejected: (rejectedInvoiceId) =>
+      ipcRenderer.invoke('sales:invoice-revise-rejected', rejectedInvoiceId),
+    reverse: (input) => ipcRenderer.invoke('sales:invoice-reverse', input),
+    exportPdf: (invoiceId) => ipcRenderer.invoke('sales:invoice-export-pdf', invoiceId)
   }
 }
 

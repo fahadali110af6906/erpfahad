@@ -75,6 +75,48 @@ import {
   transitionCheque
 } from './database/factoryLedgerRepository'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
+import {
+  createCustomer,
+  getCustomerById,
+  listCustomers,
+  setCustomerStatus,
+  updateCustomer
+} from './database/customerRepository'
+import {
+  getCustomerStatement,
+  reconcileCustomerLedger
+} from './database/customerLedgerRepository'
+import {
+  commitHistoricalCustomerImport,
+  stageHistoricalCustomerImport
+} from './database/customerImportRepository'
+import {
+  approveSalesInvoice,
+  getSalesInvoiceById,
+  listSalesInvoices,
+  rejectSalesInvoiceDraft,
+  reverseSalesInvoice,
+  reviseRejectedInvoiceDraft,
+  saveSalesInvoiceDraft
+} from './database/salesInvoiceRepository'
+import {
+  exportCustomerStatementPdf,
+  exportSalesInvoicePdf
+} from './services/customerPdfService'
+import {
+  CreateCustomerInputSchema,
+  CustomerFilterSchema,
+  CustomerLedgerFilterSchema,
+  CustomerStatusSchema,
+  StageHistoricalImportInputSchema,
+  UpdateCustomerInputSchema
+} from '../shared/customers'
+import {
+  RejectDraftInputSchema,
+  ReverseInvoiceInputSchema,
+  SalesInvoiceFilterSchema,
+  SaveSalesDraftInputSchema
+} from '../shared/salesInvoices'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
 import { findUserById } from './database/authRepository'
 import { verifyPassword } from './services/passwordHasher'
@@ -652,6 +694,158 @@ function registerIpcHandlers(): void {
           fkIssues
         }
       }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 10 — Customer Master, Sales Invoices, Customer Ledger & Historical Import
+  ipcMain.handle('customer:list', (_event, rawFilter: unknown) => {
+    try {
+      const filter = CustomerFilterSchema.parse(rawFilter ?? {})
+      return { ok: true, data: listCustomers(getDatabase(), filter) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer:get', (_event, rawId: unknown) => {
+    try {
+      return { ok: true, data: getCustomerById(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer:create', (_event, rawInput: unknown) => {
+    try {
+      const input = CreateCustomerInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createCustomer(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer:update', (_event, rawInput: unknown) => {
+    try {
+      const input = UpdateCustomerInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: updateCustomer(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer:set-status', (_event, rawId: unknown, rawStatus: unknown) => {
+    try {
+      requireOwner('Change Customer Status')
+      const status = CustomerStatusSchema.parse(rawStatus)
+      return { ok: true, data: setCustomerStatus(getDatabase(), Number(rawId), status) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-ledger:get', (_event, rawFilter: unknown) => {
+    try {
+      requirePermission('customer_ledger.view', 'View Customer Ledger')
+      const filter = CustomerLedgerFilterSchema.parse(rawFilter ?? {})
+      return { ok: true, data: getCustomerStatement(getDatabase(), filter) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-ledger:export-pdf', async (_event, rawFilter: unknown) => {
+    try {
+      requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
+      const filter = CustomerLedgerFilterSchema.parse(rawFilter ?? {})
+      const stmt = getCustomerStatement(getDatabase(), filter)
+      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-ledger:reconcile', (_event, rawCustomerId: unknown) => {
+    try {
+      requireOwner('Reconcile Customer Ledger')
+      const cid = rawCustomerId ? Number(rawCustomerId) : undefined
+      return { ok: true, data: reconcileCustomerLedger(getDatabase(), cid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-import:stage', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Stage Historical Customer Import')
+      const input = StageHistoricalImportInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: stageHistoricalCustomerImport(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-import:commit', (_event, rawBatchId: unknown) => {
+    try {
+      requireOwner('Commit Historical Customer Import')
+      return { ok: true, data: commitHistoricalCustomerImport(getDatabase(), Number(rawBatchId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-list', (_event, rawFilter: unknown) => {
+    try {
+      const filter = SalesInvoiceFilterSchema.parse(rawFilter ?? {})
+      return { ok: true, data: listSalesInvoices(getDatabase(), filter) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-get', (_event, rawId: unknown) => {
+    try {
+      return { ok: true, data: getSalesInvoiceById(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-save-draft', (_event, rawInput: unknown) => {
+    try {
+      const input = SaveSalesDraftInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: saveSalesInvoiceDraft(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-approve', (_event, rawId: unknown) => {
+    try {
+      requireOwner('Approve Sales Invoice')
+      return { ok: true, data: approveSalesInvoice(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-reject-draft', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reject Draft Sales Invoice')
+      const input = RejectDraftInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: rejectSalesInvoiceDraft(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-revise-rejected', (_event, rawId: unknown) => {
+    try {
+      return { ok: true, data: reviseRejectedInvoiceDraft(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Sales Invoice')
+      const input = ReverseInvoiceInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: reverseSalesInvoice(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-export-pdf', async (_event, rawId: unknown) => {
+    try {
+      requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
+      const inv = getSalesInvoiceById(getDatabase(), Number(rawId))
+      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv) }
     } catch (err) {
       return formatError(err)
     }

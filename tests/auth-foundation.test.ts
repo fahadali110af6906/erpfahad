@@ -98,7 +98,7 @@ describe('Phase 09 Subphase 9.1 — Migration v6, Constraints & Rollback', () =>
           version: number
         }>
       ).map((r) => r.version)
-      expect(versions).toEqual([1, 2, 3, 4, 5, 6])
+      expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7])
 
       const tables = (
         db
@@ -168,7 +168,7 @@ describe('Phase 09 Subphase 9.1 — Migration v6, Constraints & Rollback', () =>
           version: number
         }>
       ).map((r) => r.version)
-      expect(versions).toEqual([1, 2, 3, 4, 5, 6])
+      expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7])
 
       // Historical owner-local record preserved untouched
       const hist = db

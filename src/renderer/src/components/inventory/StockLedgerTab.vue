@@ -50,6 +50,10 @@ function formatMovement(type: MovementType): string {
       return 'Damaged / Wasted Loss'
     case 'damaged_stock_reversal':
       return 'Damage Reversal'
+    case 'sales_invoice_outward':
+      return 'Sales Invoice Outward'
+    case 'sales_invoice_reversal':
+      return 'Sales Invoice Reversal'
   }
 }
 

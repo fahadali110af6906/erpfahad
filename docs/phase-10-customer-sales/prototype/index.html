@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" id="htmlRoot">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AF Shoes ERP v6.0 — Phase 10 Interactive Prototype (Synthetic Data Only)</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Menu Bar (Locked Desktop ERP Shell) -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <span class="brand-badge">AF</span>
+        <div>
+          <div class="brand-title" data-i18n="appTitle">AF Shoes ERP v6.0 — Ladies Shoes Wholesale</div>
+          <div class="brand-sub" data-i18n="protoBanner">PHASE 10 INTERACTIVE PROTOTYPE · SYNTHETIC DEMO DATA ONLY · NO DATABASE</div>
+        </div>
+      </div>
+      <div class="utility-controls">
+        <span class="sim-label" data-i18n="simRole">Simulated Role:</span>
+        <div class="role-toggle" role="group" aria-label="Simulated role">
+          <button type="button" id="roleOwnerBtn" class="role-btn active" data-role="owner">Owner</button>
+          <button type="button" id="roleSalesmanBtn" class="role-btn" data-role="salesman">Salesman</button>
+        </div>
+        <button type="button" id="langToggleBtn" class="util-btn" title="Toggle English LTR / Urdu RTL">اردو / EN</button>
+      </div>
+    </header>
+
+    <!-- Exact 12-Tile Horizontal Ribbon (No 13th Tile, No Vertical Sidebar) -->
+    <nav class="ribbon-bar" id="ribbonBar" aria-label="Primary 12-tile module ribbon"></nav>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- DEALERS & RETAILERS MODULE (Customers, Ledger, Historical Import) -->
+      <section id="view-dealers-retailers" class="module-view hidden">
+        <div class="module-header">
+          <div>
+            <h1 data-i18n="dealersTitle">Dealers &amp; Retailers — Customer Master &amp; Client Ledgers</h1>
+            <p class="muted" data-i18n="dealersSub">Simulated workspace for Customer Master, Customer Ledger (Model B), and Historical Import.</p>
+          </div>
+          <div class="subtabs" id="dealerSubtabs">
+            <button type="button" class="subtab active" data-subtab="customers" data-i18n="tabCustomers">Customer Master</button>
+            <button type="button" class="subtab" data-subtab="ledger" data-i18n="tabLedger">Customer Ledger</button>
+            <button type="button" class="subtab" data-subtab="import" data-i18n="tabImport">Historical Import</button>
+          </div>
+        </div>
+
+        <!-- Subtab A: Customer Master -->
+        <div id="subtab-customers" class="subtab-panel">
+          <div class="toolbar">
+            <input type="text" id="customerSearch" class="input" placeholder="Search by code, name, city, or phone..." />
+            <select id="customerTypeFilter" class="input narrow">
+              <option value="all">All Types</option>
+              <option value="wholesaler">Wholesaler</option>
+              <option value="retailer">Retailer</option>
+              <option value="other">Other</option>
+            </select>
+            <button type="button" id="addCustomerBtn" class="btn primary">+ Add Customer</button>
+          </div>
+
+          <div class="split-layout">
+            <div class="card table-card">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Customer Name</th>
+                    <th>Type</th>
+                    <th>City</th>
+                    <th>Phone</th>
+                    <th class="num">Current Balance</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="customerTableBody"></tbody>
+              </table>
+            </div>
+            <aside class="card detail-card" id="customerDetailPanel">
+              <p class="muted">Select a customer to view details and account summary.</p>
+            </aside>
+          </div>
+        </div>
+
+        <!-- Subtab B: Customer Ledger -->
+        <div id="subtab-ledger" class="subtab-panel hidden">
+          <div class="info-banner">
+            <strong>Model B — Start-Boundary Snapshot:</strong>
+            Ordering is strictly deterministic: <code>(entry_date ASC, origin_priority ASC, id ASC)</code> where
+            <span class="badge badge-opening">opening = 0</span> &lt;
+            <span class="badge badge-historical">historical = 1</span> &lt;
+            <span class="badge badge-system">system = 2</span>.
+            Opening balance on the start date is always applied <em>before</em> historical transactions on that same date.
+          </div>
+
+          <div class="drcr-legend" id="drcrLegend" aria-label="Debit and Credit balance legend">
+            <span class="drcr-chip drcr-dr"><strong>DR</strong> — <span dir="rtl">قابلِ وصول رقم</span> (Customer owes the business)</span>
+            <span class="drcr-chip drcr-cr"><strong>CR</strong> — <span dir="rtl">کسٹمر کے کھاتے میں کریڈٹ</span> (Credit balance in customer's account)</span>
+          </div>
+
+          <div class="toolbar">
+            <label class="inline-field">
+              <span>Customer</span>
+              <select id="ledgerCustomerSelect" class="input"></select>
+            </label>
+            <label class="inline-field">
+              <span>From</span>
+              <input type="date" id="ledgerDateFrom" class="input narrow" />
+            </label>
+            <label class="inline-field">
+              <span>To</span>
+              <input type="date" id="ledgerDateTo" class="input narrow" />
+            </label>
+            <button type="button" id="ledgerFilterBtn" class="btn">Apply Filter</button>
+            <button type="button" id="ledgerResetBtn" class="btn ghost">Reset</button>
+          </div>
+
+          <div class="summary-strip" id="ledgerSummaryStrip"></div>
+
+          <div class="card table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Prio</th>
+                  <th>Origin / Type</th>
+                  <th>Reference</th>
+                  <th>Description</th>
+                  <th class="num">Debit (+)</th>
+                  <th class="num">Credit (−)</th>
+                  <th class="num">Running Balance</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Subtab F: Historical Import -->
+        <div id="subtab-import" class="subtab-panel hidden">
+          <div id="importOwnerGuard" class="warning-banner hidden">
+            Owner permission required (`customer_import.manage`). Switch Simulated Role to <strong>Owner</strong> to demonstrate Historical Import.
+          </div>
+
+          <div id="importWorkspace">
+            <div class="info-banner">
+              <strong>Boundary Rule (Model B):</strong>
+              Opening snapshot applies at <code>opening_balance_effective_date = historical_start_date</code> (<code>prio 0</code>).
+              Historical rows are valid strictly in <code>[historical_start_date, cutoff_date)</code>.
+              Rows dated <strong>on or after <code>cutoff_date</code></strong> are rejected from historical import (live ERP starts inclusively at <code>cutoff_date</code>).
+            </div>
+
+            <div class="card form-card">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Import Mode</span>
+                  <select id="importModeSelect" class="input">
+                    <option value="combined">Combined (Opening Balance + Historical Detail)</option>
+                    <option value="opening_balance">Opening Balance Only</option>
+                    <option value="historical_detail">Historical Detail Only</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Customer</span>
+                  <select id="importCustomerSelect" class="input"></select>
+                </label>
+                <label class="field">
+                  <span>Opening / Start Date (Inclusive)</span>
+                  <input type="date" id="importStartDate" class="input" value="2026-03-01" />
+                </label>
+                <label class="field">
+                  <span>Cutoff Date (Exclusive for Historical)</span>
+                  <input type="date" id="importCutoffDate" class="input" value="2026-04-01" />
+                </label>
+                <label class="field">
+                  <span>Opening Balance (PKR, Dr + / Cr −)</span>
+                  <input type="number" id="importOpeningPkr" class="input" value="-10000" step="100" />
+                </label>
+                <label class="field">
+                  <span>Expected Closing Balance from Source (PKR)</span>
+                  <input type="number" id="importExpectedClosingPkr" class="input" value="20000" step="100" />
+                </label>
+              </div>
+              <div class="actions-row">
+                <button type="button" id="runImportPreviewBtn" class="btn primary">Preview &amp; Validate Batch</button>
+                <button type="button" id="toggleDupDemoBtn" class="btn">Simulate Re-Import (Duplicate Detection)</button>
+                <button type="button" id="commitImportDemoBtn" class="btn success" disabled>Commit Verified Batch (Demo)</button>
+              </div>
+            </div>
+
+            <div id="importValidationSummary" class="summary-strip"></div>
+
+            <div class="card table-card">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Row</th>
+                    <th>Date</th>
+                    <th>Ref</th>
+                    <th>Type</th>
+                    <th class="num">Debit (+)</th>
+                    <th class="num">Credit (−)</th>
+                    <th>Validation Status</th>
+                    <th>Message / Idempotency</th>
+                  </tr>
+                </thead>
+                <tbody id="importPreviewBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INVOICES & BILLING MODULE (Draft Invoice, Owner Approval, Pre-Handover Reversal) -->
+      <section id="view-invoices-billing" class="module-view hidden">
+        <div class="module-header">
+          <div>
+            <h1 data-i18n="invoicesTitle">Invoices &amp; Billing — Drafts, Owner Approval &amp; Reversal</h1>
+            <p class="muted" data-i18n="invoicesSub">Drafts use internal DRF-* numbers. Official SINV-* numbers are assigned ONLY when Owner approves.</p>
+          </div>
+          <div class="subtabs" id="invoiceSubtabs">
+            <button type="button" class="subtab active" data-invtab="draft" data-i18n="tabDraft">Create Draft Invoice</button>
+            <button type="button" class="subtab" data-invtab="queue">
+              <span data-i18n="tabQueue">Owner Approval Queue</span>
+              <span class="pill-count" id="pendingQueueBadge">0</span>
+            </button>
+            <button type="button" class="subtab" data-invtab="approved" data-i18n="tabApproved">Approved / Reversed / Rejected</button>
+          </div>
+        </div>
+
+        <!-- Subtab C: Draft Sales Invoice -->
+        <div id="invtab-draft" class="subtab-panel">
+          <div class="card form-card">
+            <div class="form-grid">
+              <label class="field">
+                <span>Customer</span>
+                <select id="draftCustomerSelect" class="input"></select>
+              </label>
+              <label class="field">
+                <span>Stock Location</span>
+                <select id="draftLocationSelect" class="input"></select>
+                <small id="locationHelp" class="field-hint"></small>
+              </label>
+              <label class="field">
+                <span>Invoice Date</span>
+                <input type="date" id="draftDateInput" class="input" value="2026-04-01" />
+              </label>
+              <label class="field">
+                <span>Design</span>
+                <select id="draftDesignSelect" class="input"></select>
+              </label>
+              <label class="field">
+                <span>Color</span>
+                <select id="draftColorSelect" class="input"></select>
+              </label>
+              <label class="field">
+                <span>Packing Type (Strict 6/12 Only)</span>
+                <select id="draftPackingSelect" class="input">
+                  <option value="6-pair">6-pair packet (1 pair each: 36–41)</option>
+                  <option value="12-pair">12-pair item (2 pairs each: 36–41)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Packet Count</span>
+                <input type="number" id="draftPacketsInput" class="input" min="1" max="500" step="1" value="2" />
+              </label>
+              <label class="field">
+                <span>Per-Pair Rate (PKR)</span>
+                <input type="number" id="draftRateInput" class="input" min="1" step="10" />
+                <small id="catalogRateHint" class="field-hint"></small>
+              </label>
+              <label class="field">
+                <span>Discretionary Discount (PKR)</span>
+                <input type="number" id="draftDiscountInput" class="input" min="0" step="50" value="0" />
+                <small class="field-hint">Allowed for Salesman &amp; Owner (audited, reviewed at approval)</small>
+              </label>
+            </div>
+
+            <div class="size-matrix-box">
+              <div class="size-matrix-title">Auto-Expanded Size Breakdown (Sizes 36–41 — Complete Packets Only)</div>
+              <div class="size-chips" id="draftSizeChips"></div>
+            </div>
+
+            <div class="draft-summary-bar" id="draftSummaryBar"></div>
+
+            <div class="actions-row">
+              <button type="button" id="saveDraftBtn" class="btn primary">Save Draft Invoice (DRF-*)</button>
+              <span class="muted">Unapproved drafts do <strong>NOT</strong> deduct stock, post ledger entries, or consume SINV-* numbers.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Subtab D: Owner Approval Queue -->
+        <div id="invtab-queue" class="subtab-panel hidden">
+          <div id="queueSalesmanNotice" class="warning-banner hidden">
+            <strong>Read-Only for Salesman:</strong> Only <strong>Owner</strong> can approve or reject drafts (`sales.invoice.approve`). Switch Simulated Role to Owner to test approval.
+          </div>
+          <div class="card table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Draft ID</th>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th>Location</th>
+                  <th>Item / Packing</th>
+                  <th class="num">Total Pairs</th>
+                  <th class="num">Discount</th>
+                  <th class="num">Net Total</th>
+                  <th>Created By</th>
+                  <th>Owner Actions</th>
+                </tr>
+              </thead>
+              <tbody id="approvalQueueBody"></tbody>
+            </table>
+          </div>
+          <div id="approvalResultPanel" class="card result-panel hidden"></div>
+        </div>
+
+        <!-- Subtab E: Approved / Reversed / Rejected Invoices -->
+        <div id="invtab-approved" class="subtab-panel hidden">
+          <div class="warning-banner">
+            <strong>Phase 10 Reversal Rule:</strong> Ordinary reversal is allowed <strong>ONLY before physical handover</strong> (`pre_handover`).
+            After physical handover, reversal is <strong>BLOCKED</strong> in Phase 10 (no financial-only credit reversal, no fake customer return or credit note).
+          </div>
+          <div class="toolbar">
+            <label class="inline-field">
+              <span>History Filter</span>
+              <select id="historyStatusFilter" class="input narrow">
+                <option value="all">All (Approved, Reversed, Rejected)</option>
+                <option value="approved">Approved</option>
+                <option value="reversed">Reversed</option>
+                <option value="rejected">Rejected Drafts</option>
+              </select>
+            </label>
+          </div>
+          <div class="card table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Official No</th>
+                  <th>Draft Ref</th>
+                  <th>Date</th>
+                  <th>Customer</th>
+                  <th>Location</th>
+                  <th class="num">Pairs</th>
+                  <th class="num">Net Total</th>
+                  <th>Handover / Meta</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="approvedInvoicesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Placeholder view for other 10 locked ribbon tiles -->
+      <section id="view-placeholder" class="module-view hidden">
+        <div class="card placeholder-card">
+          <h2 id="placeholderTitle">Module Placeholder</h2>
+          <p id="placeholderText" class="muted"></p>
+          <div class="actions-row centered">
+            <button type="button" class="btn primary" id="goDealersBtn">Open Dealers &amp; Retailers (Phase 10)</button>
+            <button type="button" class="btn" id="goInvoicesBtn">Open Invoices &amp; Billing (Phase 10)</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Status Bar -->
+    <footer class="status-bar">
+      <span>Prototype Mode: Synthetic Data Only (In-Memory)</span>
+      <span id="statusStockSnapshot">Shop Stock: — | Warehouse Stock: —</span>
+      <span>12 Ribbon Tiles Locked · Phase 10 Design Review</span>
+    </footer>
+  </div>
+
+  <!-- Modal: Create / Edit Customer -->
+  <div id="customerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="customerModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="customerModalTitle">Add Customer</h2>
+        <button type="button" class="close-btn" data-close="customerModal">&times;</button>
+      </div>
+      <div class="form-grid">
+        <label class="field">
+          <span>Customer Code (Immutable after create)</span>
+          <input type="text" id="custCodeInput" class="input" readonly />
+        </label>
+        <label class="field">
+          <span>Customer Name *</span>
+          <input type="text" id="custNameInput" class="input" placeholder="e.g., Star Footwear Multan" />
+        </label>
+        <label class="field">
+          <span>Customer Type *</span>
+          <select id="custTypeInput" class="input">
+            <option value="wholesaler">Wholesaler</option>
+            <option value="retailer">Retailer</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Phone *</span>
+          <input type="text" id="custPhoneInput" class="input" placeholder="0300-1234567" />
+        </label>
+        <label class="field">
+          <span>City</span>
+          <input type="text" id="custCityInput" class="input" placeholder="Lahore / Karachi / Multan" />
+        </label>
+        <label class="field">
+          <span>Address</span>
+          <input type="text" id="custAddressInput" class="input" placeholder="Market / Plaza address" />
+        </label>
+      </div>
+      <p id="custModalError" class="error-text hidden"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close="customerModal">Cancel</button>
+        <button type="button" id="saveCustomerBtn" class="btn primary">Save Customer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Pre-Handover Reversal -->
+  <div id="reversalModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reversalModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="reversalModalTitle">Pre-Handover Invoice Reversal (Owner Only)</h2>
+        <button type="button" class="close-btn" data-close="reversalModal">&times;</button>
+      </div>
+      <div id="reversalInvoiceSummary" class="info-banner"></div>
+      <div class="warning-banner">
+        <strong>Strict Phase 10 Rule:</strong> Post-handover reversal is <strong>unavailable in Phase 10</strong>.
+        No fake customer return or credit note may be created here. Both confirmations below are mandatory.
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="chkGoodsPresent" />
+        <span>I confirm ALL goods remain physically present at the original stock location.</span>
+      </label>
+      <label class="checkbox-row">
+        <input type="checkbox" id="chkNotHandedOver" />
+        <span>I confirm these goods have NOT been handed over to the customer or transporter.</span>
+      </label>
+      <label class="field">
+        <span>Mandatory Reversal Reason (min 5 characters) *</span>
+        <textarea id="reversalReasonInput" class="input" rows="2" placeholder="Explain why this pre-handover invoice is being reversed..."></textarea>
+      </label>
+      <p id="reversalError" class="error-text hidden"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close="reversalModal">Cancel</button>
+        <button type="button" id="confirmReversalBtn" class="btn danger">Confirm Pre-Handover Reversal</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Reject Draft Invoice (Preserves History) -->
+  <div id="rejectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rejectModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="rejectModalTitle">Reject Draft Invoice (Owner Only)</h2>
+        <button type="button" class="close-btn" data-close="rejectModal">&times;</button>
+      </div>
+      <div id="rejectDraftSummary" class="info-banner"></div>
+      <p class="muted">Rejecting preserves this draft and all its lines permanently in history with status <strong>Rejected</strong>. No official <code>SINV-*</code> number is consumed, no stock is deducted, and no ledger entry is posted.</p>
+      <label class="field" style="margin-top:8px;">
+        <span>Mandatory Rejection Reason (min 5 characters) *</span>
+        <textarea id="rejectReasonInput" class="input" rows="2" placeholder="Explain why this draft is being rejected..."></textarea>
+      </label>
+      <p id="rejectError" class="error-text hidden"></p>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close="rejectModal">Cancel</button>
+        <button type="button" id="confirmRejectBtn" class="btn danger">Confirm Reject (Preserve History)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

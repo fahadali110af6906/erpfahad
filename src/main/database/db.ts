@@ -1558,6 +1558,409 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Audit logs are immutable and cannot be deleted.');
       END;
     `
+  },
+  {
+    version: 7,
+    name: 'create_customer_sales_ledger_schema',
+    beforeSql: (db) => {
+      // Save exact SQL for any existing triggers referencing stock_transactions (e.g., trg_fibr_cross_table_insert)
+      const triggers = db
+        .prepare(
+          `SELECT name, sql FROM sqlite_master
+           WHERE type = 'trigger' AND sql LIKE '%stock_transactions%' AND tbl_name != 'stock_transactions'`
+        )
+        .all() as Array<{ name: string; sql: string }>
+      ;(globalThis as Record<string, unknown>).__v7SavedTriggers = triggers
+      for (const t of triggers) {
+        db.exec(`DROP TRIGGER IF EXISTS "${t.name.replace(/"/g, '""')}";`)
+      }
+    },
+    afterSql: (db) => {
+      const triggers = ((globalThis as Record<string, unknown>).__v7SavedTriggers ?? []) as Array<{
+        name: string
+        sql: string
+      }>
+      delete (globalThis as Record<string, unknown>).__v7SavedTriggers
+      for (const t of triggers) {
+        db.exec(t.sql)
+      }
+    },
+    sql: `
+      -- 1. Rebuild stock_transactions to add 'sales_invoice_outward' and 'sales_invoice_reversal'
+      CREATE TABLE IF NOT EXISTS stock_transactions_v7 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening_stock',
+            'adjustment_increase',
+            'adjustment_decrease',
+            'transfer_shop_to_warehouse',
+            'transfer_warehouse_to_shop',
+            'factory_purchase_inward',
+            'factory_purchase_inward_reversal',
+            'damaged_stock_loss',
+            'damaged_stock_reversal',
+            'sales_invoice_outward',
+            'sales_invoice_reversal'
+          )
+        ),
+        transaction_date TEXT NOT NULL,
+        source_location_id INTEGER NULL,
+        destination_location_id INTEGER NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        user_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (source_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (destination_location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO stock_transactions_v7 (
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      )
+      SELECT
+        id, reference_no, movement_type, transaction_date, source_location_id,
+        destination_location_id, reason, notes, user_id, user_name, user_role, created_at
+      FROM stock_transactions;
+
+      DROP TABLE stock_transactions;
+      ALTER TABLE stock_transactions_v7 RENAME TO stock_transactions;
+
+      CREATE INDEX IF NOT EXISTS idx_stock_transactions_date_type
+        ON stock_transactions(transaction_date, movement_type);
+
+      -- 2. Customers (immutable customer_code)
+      CREATE TABLE IF NOT EXISTS customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        customer_type TEXT NOT NULL CHECK (customer_type IN ('wholesaler', 'retailer', 'other')),
+        contact_person TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL,
+        city TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_by_id TEXT NOT NULL,
+        updated_by_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_customers_status_name ON customers(status, name COLLATE NOCASE);
+      CREATE INDEX IF NOT EXISTS idx_customers_type ON customers(customer_type);
+
+      CREATE TRIGGER trg_customers_immutable_code
+      BEFORE UPDATE OF customer_code ON customers
+      BEGIN
+        SELECT RAISE(ABORT, 'customer_code is immutable after creation.');
+      END;
+
+      -- 3. Historical Import Batches
+      CREATE TABLE IF NOT EXISTS customer_import_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        import_mode TEXT NOT NULL CHECK (import_mode IN ('opening_balance', 'historical_detail', 'combined')),
+        opening_balance_effective_date TEXT NULL,
+        historical_start_date TEXT NULL,
+        cutoff_date TEXT NOT NULL,
+        source_filename TEXT NOT NULL,
+        source_sha256 TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged', 'validated', 'approved_posted', 'rejected')),
+        total_rows INTEGER NOT NULL DEFAULT 0,
+        valid_rows INTEGER NOT NULL DEFAULT 0,
+        duplicate_rows INTEGER NOT NULL DEFAULT 0,
+        error_rows INTEGER NOT NULL DEFAULT 0,
+        total_debit_paisa INTEGER NOT NULL DEFAULT 0,
+        total_credit_paisa INTEGER NOT NULL DEFAULT 0,
+        expected_closing_paisa INTEGER NOT NULL DEFAULT 0,
+        reconciliation_passed INTEGER NOT NULL DEFAULT 0 CHECK (reconciliation_passed IN (0, 1)),
+        reconciliation_notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        CHECK (
+          (import_mode = 'opening_balance' AND opening_balance_effective_date = cutoff_date AND historical_start_date IS NULL) OR
+          (import_mode = 'historical_detail' AND opening_balance_effective_date IS NULL AND historical_start_date IS NOT NULL AND historical_start_date < cutoff_date) OR
+          (import_mode = 'combined' AND opening_balance_effective_date IS NOT NULL AND historical_start_date IS NOT NULL AND opening_balance_effective_date = historical_start_date AND historical_start_date < cutoff_date)
+        )
+      );
+
+      -- 4. Append-Only Immutable Customer Ledger (single financial source of truth, integer paisa)
+      CREATE TABLE IF NOT EXISTS customer_ledger_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        entry_type TEXT NOT NULL CHECK (
+          entry_type IN (
+            'opening_balance',
+            'opening_balance_reversal',
+            'sales_invoice',
+            'sales_invoice_reversal',
+            'historical_sale',
+            'historical_receipt',
+            'historical_adjustment',
+            'historical_reversal'
+          )
+        ),
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        description TEXT NOT NULL,
+        source_type TEXT NOT NULL CHECK (
+          source_type IN ('customer_opening_balance', 'sales_invoice', 'historical_import')
+        ),
+        source_id INTEGER NOT NULL,
+        source_ref TEXT NOT NULL,
+        origin_kind TEXT NOT NULL CHECK (origin_kind IN ('opening', 'historical', 'system')),
+        reversal_of_entry_id INTEGER NULL UNIQUE,
+        import_batch_id INTEGER NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES customer_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (import_batch_id) REFERENCES customer_import_batches(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_cust_ledger_customer_date ON customer_ledger_entries(customer_id, entry_date, origin_kind, id);
+      CREATE INDEX IF NOT EXISTS idx_cust_ledger_source ON customer_ledger_entries(source_type, source_id);
+
+      CREATE TRIGGER trg_cle_no_update
+      BEFORE UPDATE ON customer_ledger_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'customer_ledger_entries is immutable.');
+      END;
+
+      CREATE TRIGGER trg_cle_no_delete
+      BEFORE DELETE ON customer_ledger_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'customer_ledger_entries is immutable.');
+      END;
+
+      -- 5. Opening Balance Metadata & Uniqueness Registry (1:1 link to authoritative ledger entry)
+      CREATE TABLE IF NOT EXISTS customer_opening_balances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL UNIQUE,
+        as_of_date TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        notes TEXT NOT NULL DEFAULT '',
+        source_mode TEXT NOT NULL DEFAULT 'manual' CHECK (source_mode IN ('manual', 'historical_import')),
+        import_batch_id INTEGER NULL,
+        ledger_entry_id INTEGER NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        reversed_at TEXT NULL,
+        reversed_by_id TEXT NULL,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (import_batch_id) REFERENCES customer_import_batches(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES customer_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 6. Historical Import Staging Rows
+      CREATE TABLE IF NOT EXISTS customer_import_rows (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        batch_id INTEGER NOT NULL,
+        row_number INTEGER NOT NULL,
+        customer_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        external_ref TEXT NOT NULL,
+        entry_type TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        idempotency_key TEXT NOT NULL,
+        validation_status TEXT NOT NULL CHECK (validation_status IN ('valid', 'duplicate', 'error', 'posted')),
+        validation_message TEXT NOT NULL DEFAULT '',
+        posted_ledger_entry_id INTEGER NULL,
+        FOREIGN KEY (batch_id) REFERENCES customer_import_batches(id) ON DELETE CASCADE,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (posted_ledger_entry_id) REFERENCES customer_ledger_entries(id) ON DELETE RESTRICT,
+        UNIQUE (batch_id, row_number)
+      );
+
+      -- 7. Sales Invoices (DRF-* for drafts, SINV-* assigned ONLY on Owner approval)
+      CREATE TABLE IF NOT EXISTS sales_invoices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        draft_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        invoice_no TEXT NULL UNIQUE COLLATE NOCASE,
+        revised_from_invoice_id INTEGER NULL,
+        customer_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        invoice_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (
+          status IN ('draft', 'rejected', 'cancelled_draft', 'approved', 'reversed')
+        ),
+        subtotal_gross_paisa INTEGER NOT NULL DEFAULT 0 CHECK (subtotal_gross_paisa >= 0),
+        line_discount_total_paisa INTEGER NOT NULL DEFAULT 0 CHECK (line_discount_total_paisa >= 0),
+        invoice_discount_paisa INTEGER NOT NULL DEFAULT 0 CHECK (invoice_discount_paisa >= 0),
+        net_total_paisa INTEGER NOT NULL DEFAULT 0 CHECK (net_total_paisa >= 0),
+        total_packets_6 INTEGER NOT NULL DEFAULT 0 CHECK (total_packets_6 >= 0),
+        total_packets_12 INTEGER NOT NULL DEFAULT 0 CHECK (total_packets_12 >= 0),
+        total_pairs INTEGER NOT NULL DEFAULT 0 CHECK (total_pairs >= 0),
+        has_rate_override INTEGER NOT NULL DEFAULT 0 CHECK (has_rate_override IN (0, 1)),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        rejected_by_id TEXT NULL,
+        rejected_by_name TEXT NULL,
+        rejected_at TEXT NULL,
+        rejection_reason TEXT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        stock_transaction_id INTEGER NULL UNIQUE,
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        reversal_mode TEXT NULL CHECK (reversal_mode IN ('pre_handover')),
+        stock_restored INTEGER NOT NULL DEFAULT 0 CHECK (stock_restored IN (0, 1)),
+        reversal_stock_transaction_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        CHECK (
+          (status IN ('draft', 'rejected', 'cancelled_draft') AND invoice_no IS NULL) OR
+          (status IN ('approved', 'reversed') AND invoice_no IS NOT NULL)
+        ),
+        CHECK (
+          (status != 'reversed' AND reversal_mode IS NULL AND stock_restored = 0 AND reversal_stock_transaction_id IS NULL) OR
+          (status = 'reversed' AND reversal_mode = 'pre_handover' AND stock_restored = 1 AND reversal_stock_transaction_id IS NOT NULL AND reversal_ledger_entry_id IS NOT NULL)
+        ),
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (revised_from_invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY (stock_transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_stock_transaction_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_sales_invoices_status_date ON sales_invoices(status, invoice_date);
+      CREATE INDEX IF NOT EXISTS idx_sales_invoices_customer ON sales_invoices(customer_id, invoice_date);
+
+      CREATE TRIGGER trg_sales_invoices_no_delete
+      BEFORE DELETE ON sales_invoices
+      BEGIN
+        SELECT RAISE(ABORT, 'sales_invoices records cannot be deleted.');
+      END;
+
+      CREATE TRIGGER trg_sales_invoices_immutable
+      BEFORE UPDATE ON sales_invoices
+      WHEN OLD.status IN ('rejected', 'cancelled_draft', 'reversed')
+        OR (OLD.status = 'approved' AND NEW.status != 'reversed')
+      BEGIN
+        SELECT RAISE(ABORT, 'Finalized or rejected sales invoice cannot be modified.');
+      END;
+
+      -- 8. Sales Invoice Lines (strict 6-pair / 12-pair, integer paisa)
+      CREATE TABLE IF NOT EXISTS sales_invoice_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_id INTEGER NOT NULL,
+        line_no INTEGER NOT NULL CHECK (line_no >= 1),
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        packing_type TEXT NOT NULL CHECK (packing_type IN ('6-pair', '12-pair')),
+        packet_count INTEGER NOT NULL CHECK (packet_count > 0),
+        total_pairs INTEGER NOT NULL CHECK (
+          (packing_type = '6-pair' AND total_pairs = packet_count * 6) OR
+          (packing_type = '12-pair' AND total_pairs = packet_count * 12)
+        ),
+        catalog_rate_paisa INTEGER NOT NULL CHECK (catalog_rate_paisa > 0),
+        unit_rate_paisa INTEGER NOT NULL CHECK (unit_rate_paisa > 0),
+        line_gross_paisa INTEGER NOT NULL CHECK (line_gross_paisa = total_pairs * unit_rate_paisa),
+        line_discount_paisa INTEGER NOT NULL DEFAULT 0 CHECK (
+          line_discount_paisa >= 0 AND line_discount_paisa <= line_gross_paisa
+        ),
+        line_net_paisa INTEGER NOT NULL CHECK (line_net_paisa = line_gross_paisa - line_discount_paisa),
+        notes TEXT NOT NULL DEFAULT '',
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        UNIQUE (invoice_id, line_no)
+      );
+
+      -- 9. Sales Invoice Line Size Quantities (frozen snapshot 36-41)
+      CREATE TABLE IF NOT EXISTS sales_invoice_line_size_quantities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_line_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        pairs_qty INTEGER NOT NULL CHECK (pairs_qty > 0),
+        FOREIGN KEY (invoice_line_id) REFERENCES sales_invoice_lines(id) ON DELETE CASCADE,
+        UNIQUE (invoice_line_id, size)
+      );
+
+      -- 10. Expand user_permissions delegable-only triggers to allow Phase 10 delegable keys (preserving v6 history)
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view',
+        'catalog.view',
+        'catalog.create',
+        'catalog.edit',
+        'stock.view',
+        'stock.ledger.view',
+        'damaged.view',
+        'factory.view',
+        'purchase.view',
+        'purchase.draft.create',
+        'purchase.draft.edit',
+        'customer.view',
+        'customer.create',
+        'customer.edit',
+        'sales.invoice.view',
+        'sales.invoice.draft.create',
+        'sales.invoice.draft.edit',
+        'sales.discount.apply',
+        'customer_ledger.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view',
+        'catalog.view',
+        'catalog.create',
+        'catalog.edit',
+        'stock.view',
+        'stock.ledger.view',
+        'damaged.view',
+        'factory.view',
+        'purchase.view',
+        'purchase.draft.create',
+        'purchase.draft.edit',
+        'customer.view',
+        'customer.create',
+        'customer.edit',
+        'sales.invoice.view',
+        'sales.invoice.draft.create',
+        'sales.invoice.draft.edit',
+        'sales.discount.apply',
+        'customer_ledger.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 
@@ -1811,7 +2214,10 @@ export function runMigrations(
 
   for (const migration of pending) {
     const rebuildsStockTx =
-      migration.version === 3 || migration.version === 4 || migration.version === 5
+      migration.version === 3 ||
+      migration.version === 4 ||
+      migration.version === 5 ||
+      migration.version === 7
     if (rebuildsStockTx) {
       db.pragma('foreign_keys = OFF')
     }

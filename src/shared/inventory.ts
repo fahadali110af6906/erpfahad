@@ -10,7 +10,9 @@ export const MovementTypeSchema = z.enum([
   'factory_purchase_inward',
   'factory_purchase_inward_reversal',
   'damaged_stock_loss',
-  'damaged_stock_reversal'
+  'damaged_stock_reversal',
+  'sales_invoice_outward',
+  'sales_invoice_reversal'
 ])
 export type MovementType = z.infer<typeof MovementTypeSchema>
 
@@ -194,7 +196,9 @@ export const StockFilterSchema = z.object({
       'factory_purchase_inward',
       'factory_purchase_inward_reversal',
       'damaged_stock_loss',
-      'damaged_stock_reversal'
+      'damaged_stock_reversal',
+      'sales_invoice_outward',
+      'sales_invoice_reversal'
     ])
     .optional()
     .default('all'),

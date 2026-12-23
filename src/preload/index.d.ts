@@ -314,6 +314,56 @@ export interface BackupBridgeApi {
   >
 }
 
+import type {
+  CreateCustomerInput,
+  CustomerFilter,
+  CustomerLedgerFilter,
+  CustomerReconciliationResult,
+  CustomerRecord,
+  CustomerStatementResult,
+  CustomerStatus,
+  StageHistoricalImportInput,
+  StageImportResult,
+  UpdateCustomerInput
+} from '../shared/customers'
+import type {
+  RejectDraftInput,
+  ReverseInvoiceInput,
+  SalesInvoiceFilter,
+  SalesInvoiceRecord,
+  SaveSalesDraftInput
+} from '../shared/salesInvoices'
+
+export interface CustomerBridgeApi {
+  list: (filter?: Partial<CustomerFilter>) => Promise<CatalogApiResult<CustomerRecord[]>>
+  get: (id: number) => Promise<CatalogApiResult<CustomerRecord>>
+  create: (input: CreateCustomerInput) => Promise<CatalogApiResult<CustomerRecord>>
+  update: (input: UpdateCustomerInput) => Promise<CatalogApiResult<CustomerRecord>>
+  setStatus: (id: number, status: CustomerStatus) => Promise<CatalogApiResult<CustomerRecord>>
+  getStatement: (
+    filter: Partial<CustomerLedgerFilter>
+  ) => Promise<CatalogApiResult<CustomerStatementResult>>
+  exportStatementPdf: (
+    filter: Partial<CustomerLedgerFilter>
+  ) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
+  reconcile: (customerId?: number) => Promise<CatalogApiResult<CustomerReconciliationResult>>
+  stageImport: (input: StageHistoricalImportInput) => Promise<CatalogApiResult<StageImportResult>>
+  commitImport: (
+    batchId: number
+  ) => Promise<CatalogApiResult<{ postedCount: number; skippedDuplicates: number }>>
+}
+
+export interface SalesInvoiceBridgeApi {
+  list: (filter?: Partial<SalesInvoiceFilter>) => Promise<CatalogApiResult<SalesInvoiceRecord[]>>
+  get: (id: number) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  saveDraft: (input: SaveSalesDraftInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  approve: (invoiceId: number) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  rejectDraft: (input: RejectDraftInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  reviseRejected: (rejectedInvoiceId: number) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  reverse: (input: ReverseInvoiceInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  exportPdf: (invoiceId: number) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -331,6 +381,8 @@ export interface AfErpApi {
   security: SecurityBridgeApi
   audit: AuditBridgeApi
   backup: BackupBridgeApi
+  customer: CustomerBridgeApi
+  sales: SalesInvoiceBridgeApi
 }
 
 declare global {

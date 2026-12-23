@@ -36,13 +36,28 @@ export const DELEGABLE_PERMISSION_KEYS = [
   'factory.view',
   'purchase.view',
   'purchase.draft.create',
-  'purchase.draft.edit'
+  'purchase.draft.edit',
+  // Phase 10 — Customer Master, Sales Invoices & Customer Ledger
+  'customer.view',
+  'customer.create',
+  'customer.edit',
+  'sales.invoice.view',
+  'sales.invoice.draft.create',
+  'sales.invoice.draft.edit',
+  'sales.discount.apply',
+  'customer_ledger.view'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
   'dashboard.view',
   'catalog.view',
-  'stock.view'
+  'stock.view',
+  // Approved Phase 10 Salesman defaults
+  'customer.view',
+  'sales.invoice.view',
+  'sales.invoice.draft.create',
+  'sales.invoice.draft.edit',
+  'sales.discount.apply'
 ] as const
 
 /**
@@ -70,7 +85,14 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'factory_ledger.payment.approve',
   'factory_ledger.adjustment.manage',
   'factory_ledger.deduction.manage',
-  'factory_ledger.inward.reverse'
+  'factory_ledger.inward.reverse',
+  // Phase 10 — Strictly Owner-only, non-delegable
+  'customer.status_change',
+  'customer.opening_balance.manage',
+  'sales.invoice.approve',
+  'sales.invoice.reverse',
+  'customer_ledger.reconcile',
+  'customer_import.manage'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]
