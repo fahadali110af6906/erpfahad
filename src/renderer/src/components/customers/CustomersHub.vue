@@ -9,9 +9,10 @@ import type {
 } from '../../../../shared/customers'
 import { formatPaisaAsPkr } from '../../../../shared/factoryLedger'
 import { useAuthStore } from '../../stores/authStore'
+import CustomerReceiptsTab from './CustomerReceiptsTab.vue'
 
 const authStore = useAuthStore()
-type Tab = 'customers' | 'ledger' | 'import'
+type Tab = 'customers' | 'ledger' | 'receipts' | 'import'
 const activeTab = ref<Tab>('customers')
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 
@@ -214,6 +215,7 @@ onMounted(() => {
       <div class="cs-tabs">
         <button type="button" class="cs-tab" :class="{ active: activeTab === 'customers' }" @click="activeTab = 'customers'">Customers</button>
         <button v-if="canLedger" type="button" class="cs-tab" :class="{ active: activeTab === 'ledger' }" @click="activeTab = 'ledger'; loadStatement()">Customer Ledger</button>
+        <button type="button" class="cs-tab" :class="{ active: activeTab === 'receipts' }" @click="activeTab = 'receipts'">Receipts</button>
         <button v-if="authStore.isOwner" type="button" class="cs-tab" :class="{ active: activeTab === 'import' }" @click="activeTab = 'import'">Historical Import</button>
       </div>
     </div>
@@ -290,6 +292,9 @@ onMounted(() => {
         </tbody>
       </table>
     </div>
+
+    <!-- RECEIPTS -->
+    <CustomerReceiptsTab v-else-if="activeTab === 'receipts'" />
 
     <!-- HISTORICAL IMPORT -->
     <div v-else-if="activeTab === 'import' && authStore.isOwner" class="cs-card">

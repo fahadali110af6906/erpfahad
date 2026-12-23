@@ -74,6 +74,21 @@ import {
   setOpeningBalance,
   transitionCheque
 } from './database/factoryLedgerRepository'
+import {
+  allocateCustomerAdvance,
+  approveCustomerReceipt,
+  createCustomerReceiptDraft,
+  listCustomerInvoiceOutstandings,
+  listCustomerReceipts,
+  reverseCustomerReceipt,
+  transitionCustomerCheque
+} from './database/customerReceiptRepository'
+import {
+  AllocateAdvanceInputSchema,
+  CreateReceiptDraftInputSchema,
+  ReverseReceiptInputSchema,
+  TransitionChequeInputSchema
+} from '../shared/customerReceipts'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -846,6 +861,66 @@ function registerIpcHandlers(): void {
       requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
       const inv = getSalesInvoiceById(getDatabase(), Number(rawId))
       return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 11 — Customer Payments & Receipts
+  ipcMain.handle('customer-receipt:list', (_event, rawCustomerId: unknown) => {
+    try {
+      const cid = rawCustomerId ? Number(rawCustomerId) : undefined
+      return { ok: true, data: listCustomerReceipts(getDatabase(), cid) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:outstandings', (_event, rawCustomerId: unknown) => {
+    try {
+      return { ok: true, data: listCustomerInvoiceOutstandings(getDatabase(), Number(rawCustomerId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:create-draft', (_event, rawInput: unknown) => {
+    try {
+      const input = CreateReceiptDraftInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createCustomerReceiptDraft(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:approve', (_event, rawId: unknown) => {
+    try {
+      requireOwner('Approve Customer Receipt')
+      return { ok: true, data: approveCustomerReceipt(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:cheque-transition', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Manage Customer Cheque')
+      const input = TransitionChequeInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: transitionCustomerCheque(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Customer Receipt')
+      const input = ReverseReceiptInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: reverseCustomerReceipt(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-receipt:allocate-advance', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Allocate Customer Advance')
+      const input = AllocateAdvanceInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: allocateCustomerAdvance(getDatabase(), input) }
     } catch (err) {
       return formatError(err)
     }

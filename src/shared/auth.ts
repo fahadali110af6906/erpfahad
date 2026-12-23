@@ -45,7 +45,10 @@ export const DELEGABLE_PERMISSION_KEYS = [
   'sales.invoice.draft.create',
   'sales.invoice.draft.edit',
   'sales.discount.apply',
-  'customer_ledger.view'
+  'customer_ledger.view',
+  // Phase 11 — Customer Payments & Receipts
+  'customer_receipt.view',
+  'customer_receipt.draft.create'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
@@ -57,7 +60,10 @@ export const DEFAULT_SALESMAN_PERMISSIONS = [
   'sales.invoice.view',
   'sales.invoice.draft.create',
   'sales.invoice.draft.edit',
-  'sales.discount.apply'
+  'sales.discount.apply',
+  // Phase 11 Salesman defaults (draft entry only; approval is Owner-only)
+  'customer_receipt.view',
+  'customer_receipt.draft.create'
 ] as const
 
 /**
@@ -92,7 +98,12 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'sales.invoice.approve',
   'sales.invoice.reverse',
   'customer_ledger.reconcile',
-  'customer_import.manage'
+  'customer_import.manage',
+  // Phase 11 — Strictly Owner-only, non-delegable
+  'customer_receipt.approve',
+  'customer_receipt.reverse',
+  'customer_receipt.cheque.manage',
+  'customer_receipt.advance.allocate'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]

@@ -20,7 +20,10 @@ export const CustomerLedgerEntryTypeSchema = z.enum([
   'historical_sale',
   'historical_receipt',
   'historical_adjustment',
-  'historical_reversal'
+  'historical_reversal',
+  'customer_receipt',
+  'customer_receipt_reversal',
+  'customer_advance_applied'
 ])
 export type CustomerLedgerEntryType = z.infer<typeof CustomerLedgerEntryTypeSchema>
 

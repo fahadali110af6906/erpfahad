@@ -1961,6 +1961,252 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 8,
+    name: 'create_customer_receipts_schema',
+    beforeSql: (db) => {
+      const triggers = db
+        .prepare(
+          `SELECT name, sql FROM sqlite_master
+           WHERE type = 'trigger' AND sql LIKE '%customer_ledger_entries%' AND tbl_name != 'customer_ledger_entries'`
+        )
+        .all() as Array<{ name: string; sql: string }>
+      ;(globalThis as Record<string, unknown>).__v8SavedTriggers = triggers
+      for (const t of triggers) {
+        db.exec(`DROP TRIGGER IF EXISTS "${t.name.replace(/"/g, '""')}";`)
+      }
+    },
+    afterSql: (db) => {
+      const triggers = ((globalThis as Record<string, unknown>).__v8SavedTriggers ?? []) as Array<{
+        name: string
+        sql: string
+      }>
+      delete (globalThis as Record<string, unknown>).__v8SavedTriggers
+      for (const t of triggers) {
+        db.exec(t.sql)
+      }
+    },
+    sql: `
+      -- 1. Rebuild customer_ledger_entries to add receipt/reversal/advance entry_type & source_type
+      CREATE TABLE IF NOT EXISTS customer_ledger_entries_v8 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        entry_type TEXT NOT NULL CHECK (
+          entry_type IN (
+            'opening_balance',
+            'opening_balance_reversal',
+            'sales_invoice',
+            'sales_invoice_reversal',
+            'historical_sale',
+            'historical_receipt',
+            'historical_adjustment',
+            'historical_reversal',
+            'customer_receipt',
+            'customer_receipt_reversal',
+            'customer_advance_applied'
+          )
+        ),
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        description TEXT NOT NULL,
+        source_type TEXT NOT NULL CHECK (
+          source_type IN (
+            'customer_opening_balance',
+            'sales_invoice',
+            'historical_import',
+            'customer_receipt',
+            'customer_advance_allocation'
+          )
+        ),
+        source_id INTEGER NOT NULL,
+        source_ref TEXT NOT NULL,
+        origin_kind TEXT NOT NULL CHECK (origin_kind IN ('opening', 'historical', 'system')),
+        reversal_of_entry_id INTEGER NULL UNIQUE,
+        import_batch_id INTEGER NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES customer_ledger_entries_v8(id) ON DELETE RESTRICT,
+        FOREIGN KEY (import_batch_id) REFERENCES customer_import_batches(id) ON DELETE RESTRICT
+      );
+
+      INSERT INTO customer_ledger_entries_v8 (
+        id, entry_no, idempotency_key, customer_id, entry_date, entry_type,
+        direction, amount_paisa, description, source_type, source_id, source_ref,
+        origin_kind, reversal_of_entry_id, import_batch_id,
+        created_by_id, created_by_name, created_by_role, created_at
+      )
+      SELECT
+        id, entry_no, idempotency_key, customer_id, entry_date, entry_type,
+        direction, amount_paisa, description, source_type, source_id, source_ref,
+        origin_kind, reversal_of_entry_id, import_batch_id,
+        created_by_id, created_by_name, created_by_role, created_at
+      FROM customer_ledger_entries;
+
+      DROP TABLE customer_ledger_entries;
+      ALTER TABLE customer_ledger_entries_v8 RENAME TO customer_ledger_entries;
+
+      CREATE INDEX IF NOT EXISTS idx_cust_ledger_customer_date ON customer_ledger_entries(customer_id, entry_date, origin_kind, id);
+      CREATE INDEX IF NOT EXISTS idx_cust_ledger_source ON customer_ledger_entries(source_type, source_id);
+
+      CREATE TRIGGER trg_cle_no_update
+      BEFORE UPDATE ON customer_ledger_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'customer_ledger_entries is immutable.');
+      END;
+
+      CREATE TRIGGER trg_cle_no_delete
+      BEFORE DELETE ON customer_ledger_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'customer_ledger_entries is immutable.');
+      END;
+
+      -- 2. Customer Receipts
+      CREATE TABLE IF NOT EXISTS customer_receipts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receipt_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        customer_id INTEGER NOT NULL,
+        receipt_date TEXT NOT NULL,
+        payment_method TEXT NOT NULL CHECK (
+          payment_method IN ('cash', 'bank_transfer', 'jazzcash', 'easypaisa', 'cheque')
+        ),
+        reference_no TEXT NOT NULL DEFAULT '',
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        allocated_paisa INTEGER NOT NULL DEFAULT 0 CHECK (allocated_paisa >= 0 AND allocated_paisa <= amount_paisa),
+        unallocated_advance_paisa INTEGER NOT NULL DEFAULT 0 CHECK (unallocated_advance_paisa >= 0 AND allocated_paisa + unallocated_advance_paisa = amount_paisa),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (
+          status IN ('draft', 'pending_clearance', 'posted', 'bounced', 'cancelled', 'reversed')
+        ),
+        notes TEXT NOT NULL DEFAULT '',
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES customer_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES customer_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_cust_receipts_customer ON customer_receipts(customer_id, receipt_date);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_cust_receipt_ref
+        ON customer_receipts(payment_method, reference_no COLLATE NOCASE)
+        WHERE reference_no != '' AND status NOT IN ('cancelled', 'bounced', 'reversed');
+
+      -- 3. Customer Receipt Allocations (1 receipt -> 1..N approved invoices)
+      CREATE TABLE IF NOT EXISTS customer_receipt_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receipt_id INTEGER NOT NULL,
+        invoice_id INTEGER NOT NULL,
+        allocated_paisa INTEGER NOT NULL CHECK (allocated_paisa > 0),
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (receipt_id) REFERENCES customer_receipts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_cust_rcpt_alloc_inv ON customer_receipt_allocations(invoice_id, status);
+
+      -- 4. Customer Cheques & Immutable Event History
+      CREATE TABLE IF NOT EXISTS customer_cheques (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receipt_id INTEGER NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        cheque_no TEXT NOT NULL,
+        bank_name TEXT NOT NULL,
+        cheque_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        status TEXT NOT NULL DEFAULT 'issued_pending' CHECK (
+          status IN ('issued_pending', 'cleared', 'bounced', 'cancelled')
+        ),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (receipt_id) REFERENCES customer_receipts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS customer_cheque_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cheque_id INTEGER NOT NULL,
+        from_status TEXT NULL,
+        to_status TEXT NOT NULL CHECK (to_status IN ('issued_pending', 'cleared', 'bounced', 'cancelled')),
+        event_date TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (cheque_id) REFERENCES customer_cheques(id) ON DELETE RESTRICT
+      );
+      CREATE TRIGGER trg_cust_cheque_events_no_update
+      BEFORE UPDATE ON customer_cheque_events
+      BEGIN SELECT RAISE(ABORT, 'customer_cheque_events is immutable.'); END;
+      CREATE TRIGGER trg_cust_cheque_events_no_delete
+      BEFORE DELETE ON customer_cheque_events
+      BEGIN SELECT RAISE(ABORT, 'customer_cheque_events is immutable.'); END;
+
+      -- 5. Customer Advance Allocations (apply unallocated receipt advance to invoice)
+      CREATE TABLE IF NOT EXISTS customer_advance_allocations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_id INTEGER NOT NULL,
+        source_receipt_id INTEGER NOT NULL,
+        invoice_id INTEGER NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        allocation_date TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (source_receipt_id) REFERENCES customer_receipts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT
+      );
+
+      -- 6. Expand user_permissions delegable-only triggers for Phase 11 keys
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 
@@ -2217,7 +2463,8 @@ export function runMigrations(
       migration.version === 3 ||
       migration.version === 4 ||
       migration.version === 5 ||
-      migration.version === 7
+      migration.version === 7 ||
+      migration.version === 8
     if (rebuildsStockTx) {
       db.pragma('foreign_keys = OFF')
     }

@@ -364,6 +364,27 @@ export interface SalesInvoiceBridgeApi {
   exportPdf: (invoiceId: number) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
 }
 
+import type {
+  AllocateAdvanceInput,
+  CreateReceiptDraftInput,
+  CustomerReceiptRecord,
+  InvoiceOutstandingRow,
+  ReverseReceiptInput,
+  TransitionChequeInput as CustomerTransitionChequeInput
+} from '../shared/customerReceipts'
+
+export interface CustomerReceiptBridgeApi {
+  list: (customerId?: number) => Promise<CatalogApiResult<CustomerReceiptRecord[]>>
+  listOutstandings: (customerId: number) => Promise<CatalogApiResult<InvoiceOutstandingRow[]>>
+  createDraft: (input: CreateReceiptDraftInput) => Promise<CatalogApiResult<CustomerReceiptRecord>>
+  approve: (receiptId: number) => Promise<CatalogApiResult<CustomerReceiptRecord>>
+  transitionCheque: (
+    input: CustomerTransitionChequeInput
+  ) => Promise<CatalogApiResult<CustomerReceiptRecord>>
+  reverse: (input: ReverseReceiptInput) => Promise<CatalogApiResult<CustomerReceiptRecord>>
+  allocateAdvance: (input: AllocateAdvanceInput) => Promise<CatalogApiResult<CustomerReceiptRecord>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -383,6 +404,7 @@ export interface AfErpApi {
   backup: BackupBridgeApi
   customer: CustomerBridgeApi
   sales: SalesInvoiceBridgeApi
+  receipts: CustomerReceiptBridgeApi
 }
 
 declare global {

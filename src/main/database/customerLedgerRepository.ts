@@ -34,7 +34,12 @@ export function insertCustomerLedgerEntry(
     direction: CustomerLedgerDirection
     amountPaisa: number
     description: string
-    sourceType: 'customer_opening_balance' | 'sales_invoice' | 'historical_import'
+    sourceType:
+      | 'customer_opening_balance'
+      | 'sales_invoice'
+      | 'historical_import'
+      | 'customer_receipt'
+      | 'customer_advance_allocation'
     sourceId: number
     sourceRef: string
     originKind: CustomerOriginKind

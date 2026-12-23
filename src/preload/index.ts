@@ -171,6 +171,15 @@ const api: AfErpApi = {
       ipcRenderer.invoke('sales:invoice-revise-rejected', rejectedInvoiceId),
     reverse: (input) => ipcRenderer.invoke('sales:invoice-reverse', input),
     exportPdf: (invoiceId) => ipcRenderer.invoke('sales:invoice-export-pdf', invoiceId)
+  },
+  receipts: {
+    list: (customerId) => ipcRenderer.invoke('customer-receipt:list', customerId),
+    listOutstandings: (customerId) => ipcRenderer.invoke('customer-receipt:outstandings', customerId),
+    createDraft: (input) => ipcRenderer.invoke('customer-receipt:create-draft', input),
+    approve: (receiptId) => ipcRenderer.invoke('customer-receipt:approve', receiptId),
+    transitionCheque: (input) => ipcRenderer.invoke('customer-receipt:cheque-transition', input),
+    reverse: (input) => ipcRenderer.invoke('customer-receipt:reverse', input),
+    allocateAdvance: (input) => ipcRenderer.invoke('customer-receipt:allocate-advance', input)
   }
 }
 
