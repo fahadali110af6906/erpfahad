@@ -508,6 +508,31 @@ export interface ProductionBridgeApi {
   getReport: () => Promise<CatalogApiResult<ProductionReportRow[]>>
 }
 
+import type {
+  AcknowledgeFactoryReturnInput,
+  ConfirmClaimItemFactoryInput,
+  CreateCustomerClaimInput,
+  CustomerClaimRecord,
+  DispatchFactoryReturnInput,
+  FactoryRecoveryReportRow,
+  RejectCustomerClaimInput,
+  SetClaimItemRoutingInput
+} from '../shared/customerClaims'
+
+export interface CustomerClaimBridgeApi {
+  list: () => Promise<CatalogApiResult<CustomerClaimRecord[]>>
+  create: (input: CreateCustomerClaimInput) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  confirmFactory: (input: ConfirmClaimItemFactoryInput) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  setRouting: (input: SetClaimItemRoutingInput) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  approve: (claimId: number) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  reject: (input: RejectCustomerClaimInput) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  dispatchReturn: (input: DispatchFactoryReturnInput) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  acknowledgeReturn: (
+    input: AcknowledgeFactoryReturnInput
+  ) => Promise<CatalogApiResult<CustomerClaimRecord>>
+  getRecoveryReport: () => Promise<CatalogApiResult<FactoryRecoveryReportRow[]>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -531,6 +556,7 @@ export interface AfErpApi {
   cashBank: CashBankBridgeApi
   rawMaterials: RawMaterialBridgeApi
   production: ProductionBridgeApi
+  claims: CustomerClaimBridgeApi
 }
 
 declare global {

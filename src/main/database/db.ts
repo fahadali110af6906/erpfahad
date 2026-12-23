@@ -2842,6 +2842,125 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 12,
+    name: 'create_customer_claims_schema',
+    sql: `
+      -- 1. Customer Claims Header (defective-goods exception workflow; NEVER enters sellable stock)
+      CREATE TABLE IF NOT EXISTS customer_claims (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        claim_no TEXT NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        claim_date TEXT NOT NULL,
+        reference_no TEXT NOT NULL,
+        evidence_note TEXT NOT NULL DEFAULT '',
+        total_pairs INTEGER NOT NULL CHECK (total_pairs > 0),
+        total_claim_paisa INTEGER NOT NULL CHECK (total_claim_paisa > 0),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'rejected', 'returned_to_factory')),
+        rejection_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        UNIQUE(customer_id, reference_no COLLATE NOCASE),
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT
+      );
+
+      -- 2. Individual Defective Pair Records (1, 2, 3+ pairs from mixed designs/factories)
+      CREATE TABLE IF NOT EXISTS customer_claim_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        claim_id INTEGER NOT NULL,
+        invoice_id INTEGER NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        factory_id INTEGER NULL,
+        factory_confirmed_by_owner INTEGER NOT NULL DEFAULT 0 CHECK (factory_confirmed_by_owner IN (0, 1)),
+        defect_reason TEXT NOT NULL,
+        claim_amount_paisa INTEGER NOT NULL CHECK (claim_amount_paisa > 0),
+        routing_decision TEXT NOT NULL DEFAULT 'return_to_factory' CHECK (
+          routing_decision IN ('pending', 'return_to_factory', 'repair', 'rejected')
+        ),
+        factory_deduction_id INTEGER NULL,
+        factory_ledger_entry_id INTEGER NULL,
+        return_id INTEGER NULL,
+        FOREIGN KEY (claim_id) REFERENCES customer_claims(id) ON DELETE RESTRICT,
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_deduction_id) REFERENCES factory_deductions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_claim_items_claim ON customer_claim_items(claim_id);
+      CREATE INDEX IF NOT EXISTS idx_claim_items_factory ON customer_claim_items(factory_id, routing_decision);
+
+      -- 3. Physical Return-to-Factory Dispatch & Acknowledgement
+      CREATE TABLE IF NOT EXISTS customer_claim_factory_returns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        return_no TEXT NOT NULL UNIQUE,
+        claim_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        dispatch_date TEXT NOT NULL,
+        challan_ref TEXT NOT NULL,
+        pair_count INTEGER NOT NULL CHECK (pair_count > 0),
+        status TEXT NOT NULL DEFAULT 'dispatched' CHECK (status IN ('dispatched', 'acknowledged')),
+        acknowledged_date TEXT NULL,
+        acknowledged_by_note TEXT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(claim_id, factory_id),
+        FOREIGN KEY (claim_id) REFERENCES customer_claims(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT
+      );
+
+      -- 4. Expand user_permissions delegable-only triggers for Phase 15 keys
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 

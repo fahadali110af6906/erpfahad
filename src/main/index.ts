@@ -165,6 +165,25 @@ import {
   ReceiveFinishedGoodsInputSchema,
   RecordProductionCostInputSchema
 } from '../shared/production'
+import {
+  acknowledgeFactoryReturn,
+  approveCustomerClaim,
+  confirmClaimItemFactory,
+  createCustomerClaim,
+  dispatchFactoryReturn,
+  getFactoryRecoveryReport,
+  listCustomerClaims,
+  rejectCustomerClaim,
+  setClaimItemRouting
+} from './database/customerClaimRepository'
+import {
+  AcknowledgeFactoryReturnInputSchema,
+  ConfirmClaimItemFactoryInputSchema,
+  CreateCustomerClaimInputSchema,
+  DispatchFactoryReturnInputSchema,
+  RejectCustomerClaimInputSchema,
+  SetClaimItemRoutingInputSchema
+} from '../shared/customerClaims'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1384,6 +1403,107 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('production.view', 'Get Production Report')
       return { ok: true, data: getProductionReport(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 15 — Customer Claims, Returns & Factory Recovery IPC handlers
+  ipcMain.handle('customer-claim:list', () => {
+    try {
+      requirePermission('customer_claim.view', 'List Customer Claims')
+      return { ok: true, data: listCustomerClaims(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:create', (_event, rawInput: unknown) => {
+    try {
+      requirePermission('customer_claim.create', 'Register Customer Claim')
+      return {
+        ok: true,
+        data: createCustomerClaim(getDatabase(), CreateCustomerClaimInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:confirm-factory', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Confirm Claim Item Factory')
+      return {
+        ok: true,
+        data: confirmClaimItemFactory(
+          getDatabase(),
+          ConfirmClaimItemFactoryInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:set-routing', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Set Claim Item Routing')
+      return {
+        ok: true,
+        data: setClaimItemRouting(getDatabase(), SetClaimItemRoutingInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:approve', (_event, claimId: number) => {
+    try {
+      requireOwner('Approve Customer Claim')
+      return { ok: true, data: approveCustomerClaim(getDatabase(), Number(claimId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:reject', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reject Customer Claim')
+      return {
+        ok: true,
+        data: rejectCustomerClaim(getDatabase(), RejectCustomerClaimInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:dispatch-return', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Dispatch Factory Return')
+      return {
+        ok: true,
+        data: dispatchFactoryReturn(
+          getDatabase(),
+          DispatchFactoryReturnInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:acknowledge-return', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Acknowledge Factory Return')
+      return {
+        ok: true,
+        data: acknowledgeFactoryReturn(
+          getDatabase(),
+          AcknowledgeFactoryReturnInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('customer-claim:recovery-report', () => {
+    try {
+      requirePermission('customer_claim.view', 'Get Factory Recovery Report')
+      return { ok: true, data: getFactoryRecoveryReport(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }

@@ -56,7 +56,10 @@ export const DELEGABLE_PERMISSION_KEYS = [
   'raw_material.view',
   'raw_material.draft',
   // Phase 14 — Production & Work Orders (delegable view)
-  'production.view'
+  'production.view',
+  // Phase 15 — Customer Claims (delegable view/draft)
+  'customer_claim.view',
+  'customer_claim.create'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
@@ -132,7 +135,11 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   // Phase 14 — Strictly Owner-only, non-delegable
   'production.manage',
   'production.receive',
-  'production.cost.approve'
+  'production.cost.approve',
+  // Phase 15 — Strictly Owner-only, non-delegable
+  'customer_claim.approve',
+  'customer_claim.reject',
+  'customer_claim.return.manage'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]

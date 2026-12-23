@@ -229,6 +229,17 @@ const api: AfErpApi = {
     receiveFinishedGoods: (input) => ipcRenderer.invoke('production:receive-goods', input),
     recordCost: (input) => ipcRenderer.invoke('production:record-cost', input),
     getReport: () => ipcRenderer.invoke('production:report')
+  },
+  claims: {
+    list: () => ipcRenderer.invoke('customer-claim:list'),
+    create: (input) => ipcRenderer.invoke('customer-claim:create', input),
+    confirmFactory: (input) => ipcRenderer.invoke('customer-claim:confirm-factory', input),
+    setRouting: (input) => ipcRenderer.invoke('customer-claim:set-routing', input),
+    approve: (claimId) => ipcRenderer.invoke('customer-claim:approve', claimId),
+    reject: (input) => ipcRenderer.invoke('customer-claim:reject', input),
+    dispatchReturn: (input) => ipcRenderer.invoke('customer-claim:dispatch-return', input),
+    acknowledgeReturn: (input) => ipcRenderer.invoke('customer-claim:acknowledge-return', input),
+    getRecoveryReport: () => ipcRenderer.invoke('customer-claim:recovery-report')
   }
 }
 
