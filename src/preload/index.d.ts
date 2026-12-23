@@ -549,6 +549,21 @@ export interface RepairBridgeApi {
   getFactoryReport: () => Promise<CatalogApiResult<RepairFactoryReportRow[]>>
 }
 
+import type {
+  ClearanceRecord,
+  ClearanceReportSummary,
+  CreateClearanceDraftInput,
+  ReverseClearanceInput
+} from '../shared/clearance'
+
+export interface ClearanceBridgeApi {
+  list: () => Promise<CatalogApiResult<ClearanceRecord[]>>
+  createDraft: (input: CreateClearanceDraftInput) => Promise<CatalogApiResult<ClearanceRecord>>
+  approve: (clearanceId: number) => Promise<CatalogApiResult<ClearanceRecord>>
+  reverse: (input: ReverseClearanceInput) => Promise<CatalogApiResult<ClearanceRecord>>
+  getReportSummary: () => Promise<CatalogApiResult<ClearanceReportSummary>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -574,6 +589,7 @@ export interface AfErpApi {
   production: ProductionBridgeApi
   claims: CustomerClaimBridgeApi
   repairs: RepairBridgeApi
+  clearance: ClearanceBridgeApi
 }
 
 declare global {

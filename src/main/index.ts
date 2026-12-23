@@ -196,6 +196,17 @@ import {
   CreateRepairCaseInputSchema,
   TransitionRepairStatusInputSchema
 } from '../shared/repairs'
+import {
+  approveClearanceRecord,
+  createClearanceDraft,
+  getClearanceReportSummary,
+  listClearanceRecords,
+  reverseClearanceRecord
+} from './database/clearanceRepository'
+import {
+  CreateClearanceDraftInputSchema,
+  ReverseClearanceInputSchema
+} from '../shared/clearance'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1573,6 +1584,54 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('repair.view', 'Get Repair Factory Report')
       return { ok: true, data: getRepairFactoryReport(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 17 — Clearance Management IPC handlers
+  ipcMain.handle('clearance:list', () => {
+    try {
+      requirePermission('clearance.view', 'List Clearance Records')
+      return { ok: true, data: listClearanceRecords(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('clearance:create-draft', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Clearance Draft')
+      return {
+        ok: true,
+        data: createClearanceDraft(getDatabase(), CreateClearanceDraftInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('clearance:approve', (_event, clearanceId: number) => {
+    try {
+      requireOwner('Approve Clearance Sale')
+      return { ok: true, data: approveClearanceRecord(getDatabase(), Number(clearanceId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('clearance:reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Clearance Sale')
+      return {
+        ok: true,
+        data: reverseClearanceRecord(getDatabase(), ReverseClearanceInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('clearance:report-summary', () => {
+    try {
+      requirePermission('clearance.view', 'Get Clearance Report Summary')
+      return { ok: true, data: getClearanceReportSummary(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }

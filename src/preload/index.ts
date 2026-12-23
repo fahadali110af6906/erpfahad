@@ -247,6 +247,13 @@ const api: AfErpApi = {
     transition: (input) => ipcRenderer.invoke('repair:transition', input),
     approveCost: (input) => ipcRenderer.invoke('repair:approve-cost', input),
     getFactoryReport: () => ipcRenderer.invoke('repair:factory-report')
+  },
+  clearance: {
+    list: () => ipcRenderer.invoke('clearance:list'),
+    createDraft: (input) => ipcRenderer.invoke('clearance:create-draft', input),
+    approve: (clearanceId) => ipcRenderer.invoke('clearance:approve', clearanceId),
+    reverse: (input) => ipcRenderer.invoke('clearance:reverse', input),
+    getReportSummary: () => ipcRenderer.invoke('clearance:report-summary')
   }
 }
 

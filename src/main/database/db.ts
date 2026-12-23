@@ -3080,6 +3080,101 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 14,
+    name: 'create_clearance_schema',
+    sql: `
+      -- 1. Controlled Clearance Sales (strict 6/12-pair packing ONLY; recovery = max(0, cost - clearance))
+      CREATE TABLE IF NOT EXISTS clearance_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clearance_no TEXT NOT NULL UNIQUE,
+        factory_id INTEGER NOT NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        packing_type TEXT NOT NULL CHECK (packing_type IN ('6-pair', '12-pair')),
+        packet_count INTEGER NOT NULL CHECK (packet_count > 0),
+        total_pairs INTEGER NOT NULL CHECK (total_pairs > 0),
+        original_cost_per_pair_paisa INTEGER NOT NULL CHECK (original_cost_per_pair_paisa > 0),
+        clearance_price_per_pair_paisa INTEGER NOT NULL CHECK (clearance_price_per_pair_paisa > 0),
+        total_purchase_cost_paisa INTEGER NOT NULL CHECK (total_purchase_cost_paisa > 0),
+        total_clearance_sale_paisa INTEGER NOT NULL CHECK (total_clearance_sale_paisa > 0),
+        factory_recovery_paisa INTEGER NOT NULL CHECK (factory_recovery_paisa >= 0),
+        clearance_date TEXT NOT NULL,
+        reference_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        reason TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'reversed', 'cancelled')),
+        stock_tx_id INTEGER NULL UNIQUE,
+        reversal_stock_tx_id INTEGER NULL UNIQUE,
+        factory_deduction_id INTEGER NULL UNIQUE,
+        factory_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (stock_tx_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_stock_tx_id) REFERENCES stock_transactions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_deduction_id) REFERENCES factory_deductions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 2. Expand user_permissions delegable-only triggers for Phase 17
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view',
+        'clearance.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view',
+        'clearance.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 

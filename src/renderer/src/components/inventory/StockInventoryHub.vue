@@ -2,6 +2,7 @@
 import { useStockStore, type InventorySubTab } from '../../stores/stockStore'
 import ProductCatalogView from '../catalog/ProductCatalogView.vue'
 import DamagedStockTab from './DamagedStockTab.vue'
+import ClearanceTab from './ClearanceTab.vue'
 import OpeningStockTab from './OpeningStockTab.vue'
 import StockAdjustmentTab from './StockAdjustmentTab.vue'
 import StockLedgerTab from './StockLedgerTab.vue'
@@ -18,6 +19,7 @@ const TABS: Array<{ id: InventorySubTab; label: string; color: string }> = [
   { id: 'ledger', label: 'Stock Ledger', color: '#8651BB' },
   { id: 'adjustment', label: 'Stock Adjustment', color: '#E07F2B' },
   { id: 'damaged', label: 'Damaged / Wasted Stock', color: '#DC2626' },
+  { id: 'clearance', label: 'Clearance Sales', color: '#D97706' },
   { id: 'transfer', label: 'Shop / Warehouse Transfer', color: '#28A4B0' },
   { id: 'reports', label: 'Stock Reports', color: '#4771D5' }
 ]
@@ -49,6 +51,7 @@ const TABS: Array<{ id: InventorySubTab; label: string; color: string }> = [
     <StockLedgerTab v-else-if="stockStore.activeTab === 'ledger'" />
     <StockAdjustmentTab v-else-if="stockStore.activeTab === 'adjustment'" />
     <DamagedStockTab v-else-if="stockStore.activeTab === 'damaged'" />
+    <ClearanceTab v-else-if="stockStore.activeTab === 'clearance'" />
     <StockTransferTab v-else-if="stockStore.activeTab === 'transfer'" />
     <StockReportsTab v-else-if="stockStore.activeTab === 'reports'" />
   </div>
