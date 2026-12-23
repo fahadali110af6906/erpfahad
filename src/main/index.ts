@@ -89,6 +89,43 @@ import {
   ReverseReceiptInputSchema,
   TransitionChequeInputSchema
 } from '../shared/customerReceipts'
+import {
+  approveFinancialVoucher,
+  createExpenseCategory,
+  createFinancialAccount,
+  createFinancialTransfer,
+  createFinancialVoucher,
+  getAccountStatement,
+  linkExternalPaymentToAccount,
+  listBankReconciliations,
+  listDailyCashClosings,
+  listExpenseCategories,
+  listExternalLinkCandidates,
+  listFinancialAccounts,
+  listFinancialTransfers,
+  listFinancialVouchers,
+  listUnifiedCheques,
+  performBankReconciliation,
+  performDailyCashClosing,
+  postAccountOpeningBalance,
+  reconcileCashBank,
+  reverseFinancialTransfer,
+  reverseFinancialVoucher,
+  updateFinancialAccount
+} from './database/cashBankRepository'
+import {
+  AccountStatementFilterSchema,
+  CreateBankReconciliationInputSchema,
+  CreateExpenseCategoryInputSchema,
+  CreateFinancialAccountInputSchema,
+  CreateTransferInputSchema,
+  CreateVoucherInputSchema,
+  DailyCashClosingInputSchema,
+  LinkExternalPaymentInputSchema,
+  PostAccountOpeningBalanceInputSchema,
+  ReverseFinancialItemInputSchema,
+  UpdateFinancialAccountInputSchema
+} from '../shared/cashBank'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -921,6 +958,196 @@ function registerIpcHandlers(): void {
       requireOwner('Allocate Customer Advance')
       const input = AllocateAdvanceInputSchema.parse(rawInput ?? {})
       return { ok: true, data: allocateCustomerAdvance(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 12 — Cash & Bank Management IPC handlers
+  ipcMain.handle('cash-bank:accounts-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Financial Accounts')
+      return { ok: true, data: listFinancialAccounts(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:account-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Financial Account')
+      const input = CreateFinancialAccountInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createFinancialAccount(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:account-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Financial Account')
+      const input = UpdateFinancialAccountInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: updateFinancialAccount(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:opening-post', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Post Account Opening Balance')
+      const input = PostAccountOpeningBalanceInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: postAccountOpeningBalance(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:expense-categories-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Expense Categories')
+      return { ok: true, data: listExpenseCategories(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:expense-category-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Expense Category')
+      const input = CreateExpenseCategoryInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createExpenseCategory(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:vouchers-list', (_event, accountId?: number) => {
+    try {
+      requirePermission('cash_bank.view', 'List Financial Vouchers')
+      return { ok: true, data: listFinancialVouchers(getDatabase(), accountId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:voucher-create', (_event, rawInput: unknown) => {
+    try {
+      requirePermission('cash_bank.voucher.draft', 'Create Financial Voucher')
+      const input = CreateVoucherInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createFinancialVoucher(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:voucher-approve', (_event, voucherId: number) => {
+    try {
+      requireOwner('Approve Financial Voucher')
+      return { ok: true, data: approveFinancialVoucher(getDatabase(), Number(voucherId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:voucher-reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Financial Voucher')
+      const input = ReverseFinancialItemInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: reverseFinancialVoucher(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:transfers-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Account Transfers')
+      return { ok: true, data: listFinancialTransfers(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:transfer-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Account Transfer')
+      const input = CreateTransferInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: createFinancialTransfer(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:transfer-reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Account Transfer')
+      const input = ReverseFinancialItemInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: reverseFinancialTransfer(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:external-candidates', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Linkable Payments')
+      return { ok: true, data: listExternalLinkCandidates(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:external-link', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Link Payment to Account')
+      const input = LinkExternalPaymentInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: linkExternalPaymentToAccount(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:statement', (_event, rawFilter: unknown) => {
+    try {
+      requirePermission('cash_bank.view', 'View Account Statement')
+      const filter = AccountStatementFilterSchema.parse(rawFilter ?? {})
+      return { ok: true, data: getAccountStatement(getDatabase(), filter) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:cheques-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Unified Cheques')
+      return { ok: true, data: listUnifiedCheques(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:daily-closings-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Daily Cash Closings')
+      return { ok: true, data: listDailyCashClosings(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:daily-closing-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Perform Daily Cash Closing')
+      const input = DailyCashClosingInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: performDailyCashClosing(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:bank-reconciliations-list', () => {
+    try {
+      requirePermission('cash_bank.view', 'List Bank Reconciliations')
+      return { ok: true, data: listBankReconciliations(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:bank-reconciliation-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Perform Bank Reconciliation')
+      const input = CreateBankReconciliationInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: performBankReconciliation(getDatabase(), input) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('cash-bank:reconcile', () => {
+    try {
+      requireOwner('Reconcile Cash & Bank')
+      return { ok: true, data: reconcileCashBank(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }

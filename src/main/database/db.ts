@@ -2207,6 +2207,301 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 9,
+    name: 'create_cash_bank_schema',
+    sql: `
+      -- 1. Financial Accounts (Cash, Multiple Banks, JazzCash, Easypaisa)
+      CREATE TABLE IF NOT EXISTS financial_accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        account_type TEXT NOT NULL CHECK (account_type IN ('cash', 'bank', 'jazzcash', 'easypaisa')),
+        account_name TEXT NOT NULL,
+        bank_name TEXT NOT NULL DEFAULT '',
+        account_number TEXT NOT NULL DEFAULT '',
+        iban TEXT NOT NULL DEFAULT '',
+        branch TEXT NOT NULL DEFAULT '',
+        allow_negative INTEGER NOT NULL DEFAULT 0 CHECK (allow_negative IN (0, 1)),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      -- 2. Immutable Account Ledger Entries (Integer Paisa)
+      CREATE TABLE IF NOT EXISTS financial_ledger_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        entry_type TEXT NOT NULL CHECK (
+          entry_type IN (
+            'opening_balance',
+            'receipt_voucher',
+            'payment_voucher',
+            'bank_deposit',
+            'bank_withdrawal',
+            'transfer_in',
+            'transfer_out',
+            'expense',
+            'customer_receipt_in',
+            'factory_payment_out',
+            'reversal'
+          )
+        ),
+        source_type TEXT NOT NULL,
+        source_id INTEGER NOT NULL,
+        reference_no TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        reversal_of_entry_id INTEGER NULL UNIQUE,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_fin_ledger_acct_date ON financial_ledger_entries(account_id, entry_date, id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fin_ledger_source_once
+        ON financial_ledger_entries(source_type, source_id, entry_type)
+        WHERE source_type IN ('opening_balance', 'voucher', 'expense', 'customer_receipt', 'factory_payment');
+
+      CREATE TRIGGER trg_fin_ledger_no_update
+      BEFORE UPDATE ON financial_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'financial_ledger_entries is immutable.'); END;
+      CREATE TRIGGER trg_fin_ledger_no_delete
+      BEFORE DELETE ON financial_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'financial_ledger_entries is immutable.'); END;
+
+      -- 3. Opening Balances (Owner-only, one active opening balance per account)
+      CREATE TABLE IF NOT EXISTS financial_opening_balances (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        as_of_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa >= 0),
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fin_opening_active_acct
+        ON financial_opening_balances(account_id)
+        WHERE status = 'posted';
+
+      -- 4. Expense Categories
+      CREATE TABLE IF NOT EXISTS expense_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+
+      -- 5. Vouchers & Business Expenses
+      CREATE TABLE IF NOT EXISTS financial_vouchers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        voucher_no TEXT NOT NULL UNIQUE,
+        voucher_type TEXT NOT NULL CHECK (
+          voucher_type IN ('receipt_voucher', 'payment_voucher', 'bank_deposit', 'bank_withdrawal', 'expense')
+        ),
+        voucher_date TEXT NOT NULL,
+        account_id INTEGER NOT NULL,
+        counterparty_name TEXT NOT NULL DEFAULT '',
+        expense_category_id INTEGER NULL,
+        reference_no TEXT NOT NULL DEFAULT '',
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted', 'reversed', 'cancelled')),
+        ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (expense_category_id) REFERENCES expense_categories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_fin_voucher_ref
+        ON financial_vouchers(voucher_type, account_id, reference_no COLLATE NOCASE)
+        WHERE reference_no != '' AND status = 'posted';
+
+      -- 6. Atomic Transfers Between Cash/Bank/Wallet Accounts
+      CREATE TABLE IF NOT EXISTS financial_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transfer_no TEXT NOT NULL UNIQUE,
+        transfer_date TEXT NOT NULL,
+        from_account_id INTEGER NOT NULL,
+        to_account_id INTEGER NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        reference_no TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        out_ledger_entry_id INTEGER NOT NULL UNIQUE,
+        in_ledger_entry_id INTEGER NOT NULL UNIQUE,
+        reversal_out_entry_id INTEGER NULL UNIQUE,
+        reversal_in_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        CHECK (from_account_id != to_account_id),
+        FOREIGN KEY (from_account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (to_account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (out_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (in_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_out_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_in_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 7. External Links (Customer Receipts & Factory Payments -> Financial Account, STRICTLY ONCE)
+      CREATE TABLE IF NOT EXISTS financial_external_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        link_type TEXT NOT NULL CHECK (link_type IN ('customer_receipt', 'factory_payment')),
+        external_id INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        linked_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        ledger_entry_id INTEGER NOT NULL UNIQUE,
+        reversal_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(link_type, external_id),
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 8. Daily Cash Closing & Physical Reconciliation
+      CREATE TABLE IF NOT EXISTS daily_cash_closings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        closing_date TEXT NOT NULL,
+        system_opening_paisa INTEGER NOT NULL,
+        total_in_paisa INTEGER NOT NULL CHECK (total_in_paisa >= 0),
+        total_out_paisa INTEGER NOT NULL CHECK (total_out_paisa >= 0),
+        expected_closing_paisa INTEGER NOT NULL,
+        physical_counted_paisa INTEGER NOT NULL CHECK (physical_counted_paisa >= 0),
+        variance_paisa INTEGER NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        closed_by_id TEXT NOT NULL,
+        closed_by_name TEXT NOT NULL,
+        closed_at TEXT NOT NULL,
+        UNIQUE(account_id, closing_date),
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT
+      );
+
+      -- 9. Bank Reconciliations & Matched Entry Items
+      CREATE TABLE IF NOT EXISTS bank_reconciliations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL,
+        statement_date TEXT NOT NULL,
+        statement_ref TEXT NOT NULL,
+        statement_closing_paisa INTEGER NOT NULL,
+        book_closing_paisa INTEGER NOT NULL,
+        difference_paisa INTEGER NOT NULL,
+        matched_count INTEGER NOT NULL DEFAULT 0,
+        unmatched_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed')),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(account_id, statement_ref COLLATE NOCASE),
+        FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS bank_reconciliation_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reconciliation_id INTEGER NOT NULL,
+        ledger_entry_id INTEGER NOT NULL UNIQUE,
+        matched_at TEXT NOT NULL,
+        FOREIGN KEY (reconciliation_id) REFERENCES bank_reconciliations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT
+      );
+
+      -- 10. Expand user_permissions delegable-only triggers for Phase 12 keys
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `,
+    afterSql: (db) => {
+      const now = new Date().toISOString()
+      db.prepare(
+        `INSERT OR IGNORE INTO financial_accounts
+         (code, account_type, account_name, bank_name, account_number, iban, branch, allow_negative, is_active, is_default, created_at, updated_at)
+         VALUES ('CASH-MAIN', 'cash', 'Main Cash Register', '', '', '', '', 0, 1, 1, ?, ?)`
+      ).run(now, now)
+
+      const insertCat = db.prepare(
+        `INSERT OR IGNORE INTO expense_categories (code, name, is_active, created_at) VALUES (?, ?, 1, ?)`
+      )
+      for (const [code, name] of [
+        ['RENT', 'Shop / Warehouse Rent'],
+        ['UTILITIES', 'Electricity & Utilities'],
+        ['CARGO', 'Cargo & Delivery Charges'],
+        ['OFFICE', 'Tea, Refreshment & Office'],
+        ['MAINTENANCE', 'Repairs & Maintenance'],
+        ['MISC', 'Miscellaneous Expense']
+      ]) {
+        insertCat.run(code, name, now)
+      }
+    }
   }
 ]
 

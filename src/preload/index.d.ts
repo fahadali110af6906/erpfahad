@@ -385,6 +385,69 @@ export interface CustomerReceiptBridgeApi {
   allocateAdvance: (input: AllocateAdvanceInput) => Promise<CatalogApiResult<CustomerReceiptRecord>>
 }
 
+import type {
+  AccountStatementFilter,
+  AccountStatementResult,
+  BankReconciliationRecord,
+  CashBankReconciliationReport,
+  CreateBankReconciliationInput,
+  CreateExpenseCategoryInput,
+  CreateFinancialAccountInput,
+  CreateTransferInput,
+  CreateVoucherInput,
+  DailyCashClosingInput,
+  DailyCashClosingRecord,
+  ExpenseCategoryRecord,
+  ExternalLinkCandidateRow,
+  FinancialAccountRecord,
+  FinancialTransferRecord,
+  FinancialVoucherRecord,
+  LinkExternalPaymentInput,
+  PostAccountOpeningBalanceInput,
+  ReverseFinancialItemInput,
+  UnifiedChequeSummaryRow,
+  UpdateFinancialAccountInput
+} from '../shared/cashBank'
+
+export interface CashBankBridgeApi {
+  listAccounts: () => Promise<CatalogApiResult<FinancialAccountRecord[]>>
+  createAccount: (input: CreateFinancialAccountInput) => Promise<CatalogApiResult<FinancialAccountRecord>>
+  updateAccount: (input: UpdateFinancialAccountInput) => Promise<CatalogApiResult<FinancialAccountRecord>>
+  postOpeningBalance: (
+    input: PostAccountOpeningBalanceInput
+  ) => Promise<CatalogApiResult<FinancialAccountRecord>>
+  listExpenseCategories: () => Promise<CatalogApiResult<ExpenseCategoryRecord[]>>
+  createExpenseCategory: (
+    input: CreateExpenseCategoryInput
+  ) => Promise<CatalogApiResult<ExpenseCategoryRecord>>
+  listVouchers: (accountId?: number) => Promise<CatalogApiResult<FinancialVoucherRecord[]>>
+  createVoucher: (input: CreateVoucherInput) => Promise<CatalogApiResult<FinancialVoucherRecord>>
+  approveVoucher: (voucherId: number) => Promise<CatalogApiResult<FinancialVoucherRecord>>
+  reverseVoucher: (
+    input: ReverseFinancialItemInput
+  ) => Promise<CatalogApiResult<FinancialVoucherRecord>>
+  listTransfers: () => Promise<CatalogApiResult<FinancialTransferRecord[]>>
+  createTransfer: (input: CreateTransferInput) => Promise<CatalogApiResult<FinancialTransferRecord>>
+  reverseTransfer: (
+    input: ReverseFinancialItemInput
+  ) => Promise<CatalogApiResult<FinancialTransferRecord>>
+  listExternalCandidates: () => Promise<CatalogApiResult<ExternalLinkCandidateRow[]>>
+  linkExternalPayment: (
+    input: LinkExternalPaymentInput
+  ) => Promise<CatalogApiResult<{ ledgerEntryId: number; amountPaisa: number }>>
+  getStatement: (filter: AccountStatementFilter) => Promise<CatalogApiResult<AccountStatementResult>>
+  listCheques: () => Promise<CatalogApiResult<UnifiedChequeSummaryRow[]>>
+  listDailyClosings: () => Promise<CatalogApiResult<DailyCashClosingRecord[]>>
+  performDailyClosing: (
+    input: DailyCashClosingInput
+  ) => Promise<CatalogApiResult<DailyCashClosingRecord>>
+  listBankReconciliations: () => Promise<CatalogApiResult<BankReconciliationRecord[]>>
+  performBankReconciliation: (
+    input: CreateBankReconciliationInput
+  ) => Promise<CatalogApiResult<BankReconciliationRecord>>
+  reconcile: () => Promise<CatalogApiResult<CashBankReconciliationReport>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -405,6 +468,7 @@ export interface AfErpApi {
   customer: CustomerBridgeApi
   sales: SalesInvoiceBridgeApi
   receipts: CustomerReceiptBridgeApi
+  cashBank: CashBankBridgeApi
 }
 
 declare global {

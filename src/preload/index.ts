@@ -180,6 +180,31 @@ const api: AfErpApi = {
     transitionCheque: (input) => ipcRenderer.invoke('customer-receipt:cheque-transition', input),
     reverse: (input) => ipcRenderer.invoke('customer-receipt:reverse', input),
     allocateAdvance: (input) => ipcRenderer.invoke('customer-receipt:allocate-advance', input)
+  },
+  cashBank: {
+    listAccounts: () => ipcRenderer.invoke('cash-bank:accounts-list'),
+    createAccount: (input) => ipcRenderer.invoke('cash-bank:account-create', input),
+    updateAccount: (input) => ipcRenderer.invoke('cash-bank:account-update', input),
+    postOpeningBalance: (input) => ipcRenderer.invoke('cash-bank:opening-post', input),
+    listExpenseCategories: () => ipcRenderer.invoke('cash-bank:expense-categories-list'),
+    createExpenseCategory: (input) => ipcRenderer.invoke('cash-bank:expense-category-create', input),
+    listVouchers: (accountId) => ipcRenderer.invoke('cash-bank:vouchers-list', accountId),
+    createVoucher: (input) => ipcRenderer.invoke('cash-bank:voucher-create', input),
+    approveVoucher: (voucherId) => ipcRenderer.invoke('cash-bank:voucher-approve', voucherId),
+    reverseVoucher: (input) => ipcRenderer.invoke('cash-bank:voucher-reverse', input),
+    listTransfers: () => ipcRenderer.invoke('cash-bank:transfers-list'),
+    createTransfer: (input) => ipcRenderer.invoke('cash-bank:transfer-create', input),
+    reverseTransfer: (input) => ipcRenderer.invoke('cash-bank:transfer-reverse', input),
+    listExternalCandidates: () => ipcRenderer.invoke('cash-bank:external-candidates'),
+    linkExternalPayment: (input) => ipcRenderer.invoke('cash-bank:external-link', input),
+    getStatement: (filter) => ipcRenderer.invoke('cash-bank:statement', filter),
+    listCheques: () => ipcRenderer.invoke('cash-bank:cheques-list'),
+    listDailyClosings: () => ipcRenderer.invoke('cash-bank:daily-closings-list'),
+    performDailyClosing: (input) => ipcRenderer.invoke('cash-bank:daily-closing-create', input),
+    listBankReconciliations: () => ipcRenderer.invoke('cash-bank:bank-reconciliations-list'),
+    performBankReconciliation: (input) =>
+      ipcRenderer.invoke('cash-bank:bank-reconciliation-create', input),
+    reconcile: () => ipcRenderer.invoke('cash-bank:reconcile')
   }
 }
 
