@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" id="htmlRoot">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AF Shoes ERP v6.0 — Phase 09.5 Backup &amp; Restore Prototype (Synthetic Data Only)</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <span class="brand-badge">AF</span>
+        <div>
+          <div class="brand-title" data-i18n="appTitle">AF Shoes ERP v6.0 — System Settings · Backup &amp; Restore</div>
+          <div class="brand-sub" data-i18n="protoBanner">PHASE 09.5 PROTOTYPE · SYNTHETIC DEMO DATA ONLY · NO REAL BACKUPS OR RESTORES</div>
+        </div>
+      </div>
+      <div class="utility-controls">
+        <span class="sim-label" data-i18n="simRole">Simulated Role:</span>
+        <div class="role-toggle">
+          <button type="button" class="role-btn active" data-role="owner">Owner</button>
+          <button type="button" class="role-btn" data-role="salesman">Salesman</button>
+        </div>
+        <button type="button" id="langToggleBtn" class="util-btn">اردو / EN</button>
+      </div>
+    </header>
+
+    <!-- Exact 12-Tile Horizontal Ribbon (No 13th Tile) -->
+    <nav class="ribbon-bar" id="ribbonBar" aria-label="Primary 12-tile module ribbon"></nav>
+
+    <main class="workspace">
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <section id="salesmanBlocked" class="card warning-card hidden">
+        <h2 data-i18n="deniedTitle">Access Restricted — Owner Only</h2>
+        <p data-i18n="deniedText">Backup, Restore, Encryption, Retention, and Recovery settings require the non-delegable Owner permission <code>db.backup_restore</code>. Switch Simulated Role back to <strong>Owner</strong> to review the prototype.</p>
+      </section>
+
+      <section id="backupApp">
+        <div class="module-header">
+          <div>
+            <h1 data-i18n="hdrTitle">System Settings → Backup &amp; Restore</h1>
+            <p class="muted" data-i18n="hdrSub">Offline-first SQLite + product-images backup protection (simulated interactions only).</p>
+          </div>
+          <div class="subtabs" id="bkTabs">
+            <button type="button" class="subtab active" data-tab="dashboard" data-i18n="tabDash">Overview</button>
+            <button type="button" class="subtab" data-tab="history" data-i18n="tabHist">History</button>
+            <button type="button" class="subtab" data-tab="restore" data-i18n="tabRestore">Restore Wizard</button>
+            <button type="button" class="subtab" data-tab="settings" data-i18n="tabSettings">Auto &amp; Retention</button>
+            <button type="button" class="subtab" data-tab="recovery" data-i18n="tabRecovery">Recovery</button>
+          </div>
+        </div>
+
+        <!-- 1. Dashboard & Manual Backup -->
+        <div id="panel-dashboard" class="tab-panel">
+          <div class="summary-strip" id="dashStats"></div>
+          <div class="card">
+            <h3 data-i18n="manualTitle">Manual Backup (Simulated)</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Destination Folder (Approved: Documents\AF-Shoes-ERP-Backups\)</span>
+                <input type="text" id="bkDestInput" class="input ltr-code" value="%USERPROFILE%\Documents\AF-Shoes-ERP-Backups" />
+                <small class="muted" style="font-size:10px;">Same-disk backups do not protect against physical disk failure. Use USB/external drive for off-site copies.</small>
+              </label>
+              <label class="field">
+                <span>Include Product Images (`product-images/`)</span>
+                <select id="bkImagesSelect" class="input">
+                  <option value="yes">Yes — Full Backup Package (Recommended)</option>
+                  <option value="no">Database Only (Smaller File)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Optional AES-256-GCM Encryption (Async scrypt)</span>
+                <select id="bkEncryptSelect" class="input">
+                  <option value="no">Unencrypted Local Backup (.afbak)</option>
+                  <option value="yes">Password Encrypted (.afbak.enc — USB/Off-site)</option>
+                </select>
+              </label>
+            </div>
+            <div id="bkPwdRow" class="form-grid hidden" style="margin-top:8px;">
+              <label class="field">
+                <span>Backup Password (never stored)</span>
+                <input type="password" id="bkPwdInput" class="input" placeholder="Min 8 characters" />
+              </label>
+              <label class="field">
+                <span>Confirm Password</span>
+                <input type="password" id="bkPwdConfirm" class="input" placeholder="Re-enter password" />
+              </label>
+              <div class="warning-inline">
+                <strong>Lost Password Warning:</strong> No backdoor exists. If forgotten, an encrypted backup cannot be recovered.
+              </div>
+            </div>
+            <div class="actions-row">
+              <button type="button" id="backupNowBtn" class="btn primary">Backup Now (Demo)</button>
+              <span id="bkProgressText" class="muted"></span>
+            </div>
+            <p id="bkError" class="error-text hidden"></p>
+          </div>
+        </div>
+
+        <!-- 2. Backup History & Details -->
+        <div id="panel-history" class="tab-panel hidden">
+          <div class="card table-card">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Backup File</th>
+                  <th>Timestamp</th>
+                  <th>Trigger</th>
+                  <th>Format</th>
+                  <th class="num">Size</th>
+                  <th>Schema</th>
+                  <th>Integrity</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. Restore Wizard -->
+        <div id="panel-restore" class="tab-panel hidden">
+          <div class="card">
+            <h3>Staged Restore Wizard (Simulated)</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Select Sample Backup Package</span>
+                <select id="restoreSourceSelect" class="input"></select>
+              </label>
+              <label class="field">
+                <span>Simulate Scenario</span>
+                <select id="restoreScenarioSelect" class="input">
+                  <option value="ok">Valid Backup (Success Path)</option>
+                  <option value="newer">Newer Schema Version (Blocked)</option>
+                  <option value="corrupt">Corrupted SHA-256 / DB (Blocked)</option>
+                  <option value="fail_swap">Failure During Swap (Auto Rollback)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Owner Password Re-Auth (Demo)</span>
+                <input type="password" id="restoreOwnerPwd" class="input" placeholder="Enter any demo password (min 4)" />
+              </label>
+            </div>
+            <div class="actions-row">
+              <button type="button" id="validateRestoreBtn" class="btn primary">Step 1: Validate Backup</button>
+            </div>
+
+            <div id="validationBox" class="hidden" style="margin-top:12px;">
+              <h4>Validation Checklist</h4>
+              <div id="validationList"></div>
+              <div id="restoreConfirmArea" class="hidden" style="margin-top:10px;">
+                <div class="warning-banner">
+                  <strong>Warning:</strong> Restoring replaces the active ERP database &amp; images. A pre-restore safety backup will be kept and your current session will be logged out.
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chkRestoreConfirm" />
+                  <span>I understand current data will be replaced and a pre-restore safety backup will be created first.</span>
+                </label>
+                <div class="actions-row">
+                  <button type="button" id="executeRestoreBtn" class="btn danger">Step 2: Execute Staged Restore (Demo)</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="restoreOutcomeBox" class="hidden" style="margin-top:12px;"></div>
+          </div>
+        </div>
+
+        <!-- 4. Auto Backup & Retention Settings -->
+        <div id="panel-settings" class="tab-panel hidden">
+          <div class="card">
+            <h3>Automatic Backup &amp; Retention Policy</h3>
+            <div class="form-grid">
+              <label class="field">
+                <span>Daily Startup Backup (Unencrypted Local)</span>
+                <select id="setDailyEnabled" class="input">
+                  <option value="on">Enabled — Unencrypted in Documents\AF-Shoes-ERP-Backups\</option>
+                  <option value="off">Disabled</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Keep Daily Backups</span>
+                <input type="number" id="retDaily" class="input" value="7" min="1" max="90" />
+              </label>
+              <label class="field">
+                <span>Keep Weekly Backups</span>
+                <input type="number" id="retWeekly" class="input" value="4" min="0" max="52" />
+              </label>
+              <label class="field">
+                <span>Keep Monthly Backups</span>
+                <input type="number" id="retMonthly" class="input" value="3" min="0" max="36" />
+              </label>
+              <label class="field">
+                <span>Max Storage Cap (MB)</span>
+                <input type="number" id="retMaxMb" class="input" value="2048" min="100" max="50000" />
+              </label>
+            </div>
+            <div class="info-banner" style="margin-top:10px;">
+              <strong>Safety Invariant:</strong> Pre-migration &amp; pre-restore backups are always ON. Cleanup <strong>never deletes the last valid backup</strong> or any backup currently being restored.
+            </div>
+            <div class="actions-row">
+              <button type="button" id="saveSettingsBtn" class="btn primary">Save Policy (Demo)</button>
+              <button type="button" id="previewRetentionBtn" class="btn">Preview Cleanup</button>
+            </div>
+            <div id="retentionPreviewBox" class="muted" style="margin-top:8px;"></div>
+          </div>
+        </div>
+
+        <!-- 5. Recovery & Troubleshooting -->
+        <div id="panel-recovery" class="tab-panel hidden">
+          <div class="card">
+            <h3>Recovery &amp; Troubleshooting</h3>
+            <div class="summary-strip" id="recoveryStats"></div>
+            <div class="info-banner" style="margin-bottom:8px;">
+              <strong>Coordinated DB + Images Recovery:</strong> Uses durable <code>restore-in-progress.json</code> journal (fsync + atomic rename, no secrets) tracking both <code>af-shoes-erp.db</code> and <code>product-images/</code> activation so crashes never silently leave a mixed state.
+            </div>
+            <div class="actions-row">
+              <button type="button" id="runHealthBtn" class="btn primary">Run Health Check (Demo)</button>
+              <button type="button" id="simRecoveryBtn" class="btn danger">Simulate Recovery-Required State</button>
+            </div>
+            <div id="healthOutput" class="info-banner hidden" style="margin-top:10px;"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="status-bar">
+      <span>Prototype Mode: Synthetic Data Only (No Real Files Modified)</span>
+      <span id="statusLastBackup">Last Verified Backup: —</span>
+      <span>12 Ribbon Tiles Locked · Phase 09.5 Design Review</span>
+    </footer>
+  </div>
+
+  <!-- Details Modal -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="detailTitle">Backup Manifest Details</h2>
+        <button type="button" class="close-btn" data-close="detailModal">&times;</button>
+      </div>
+      <div id="detailBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" data-close="detailModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

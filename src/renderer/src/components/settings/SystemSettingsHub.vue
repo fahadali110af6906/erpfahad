@@ -8,10 +8,11 @@ import {
 } from '../../../../shared/auth'
 import { useAuthStore } from '../../stores/authStore'
 import AuditTrailTab from './AuditTrailTab.vue'
+import BackupRestoreTab from './BackupRestoreTab.vue'
 
 const authStore = useAuthStore()
 
-type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'my-password'
+type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'backup' | 'my-password'
 
 const activeTab = ref<SettingsTab>(authStore.isOwner ? 'users' : 'my-password')
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -396,6 +397,16 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
         Audit Trail
       </button>
       <button
+        v-if="authStore.isOwner"
+        type="button"
+        role="tab"
+        class="st-tab"
+        :class="{ active: activeTab === 'backup' }"
+        @click="activeTab = 'backup'"
+      >
+        Backup &amp; Restore
+      </button>
+      <button
         type="button"
         role="tab"
         class="st-tab"
@@ -608,6 +619,9 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
 
     <!-- AUDIT TRAIL TAB (Owner-only) -->
     <AuditTrailTab v-else-if="activeTab === 'audit' && authStore.isOwner" :users="users" />
+
+    <!-- BACKUP & RESTORE TAB (Owner-only, Phase 09.5) -->
+    <BackupRestoreTab v-else-if="activeTab === 'backup' && authStore.isOwner" />
 
     <!-- MY PASSWORD TAB (Owner & Salesman) -->
     <div v-else class="st-card" style="max-width: 480px">

@@ -76,6 +76,27 @@ import {
 } from './database/factoryLedgerRepository'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
+import { findUserById } from './database/authRepository'
+import { verifyPassword } from './services/passwordHasher'
+import {
+  BackupConfigSchema,
+  CreateManualBackupInputSchema,
+  ExecuteRestoreInputSchema,
+  ValidateRestoreInputSchema
+} from '../shared/backup'
+import {
+  createBackupPackage,
+  deleteBackupFile,
+  detectAndRecoverInterruptedRestore,
+  getBackupDashboard,
+  listBackups,
+  previewRetentionCleanup,
+  restoreBackupPackage,
+  runDailyStartupBackupIfNeeded,
+  runRetentionCleanup,
+  saveBackupConfig,
+  validateBackupForRestore
+} from './services/backupService'
 import {
   AuthorizationError,
   attachSessionDatabase,
@@ -427,6 +448,209 @@ function registerIpcHandlers(): void {
       return {
         ok: true,
         data: listAuditEvents(getDatabase(), (rawFilter ?? {}) as Partial<AuditQueryFilter>)
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 09.5 — Backup & Restore (strictly Owner-only: db.backup_restore)
+  ipcMain.handle('backup:get-dashboard', () => {
+    try {
+      requireOwner('View Backup Dashboard')
+      return { ok: true, data: getBackupDashboard(dataDirectory, app.getPath('documents')) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:list', () => {
+    try {
+      requireOwner('List Backups')
+      return { ok: true, data: listBackups(dataDirectory, app.getPath('documents')) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:select-folder', async () => {
+    try {
+      requireOwner('Select Backup Folder')
+      const res = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, {
+            title: 'Select Backup Folder',
+            properties: ['openDirectory', 'createDirectory']
+          })
+        : await dialog.showOpenDialog({
+            title: 'Select Backup Folder',
+            properties: ['openDirectory', 'createDirectory']
+          })
+      if (res.canceled || res.filePaths.length === 0) return { ok: true, data: null }
+      return { ok: true, data: res.filePaths[0] }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:select-file', async () => {
+    try {
+      requireOwner('Select Backup File')
+      const res = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, {
+            title: 'Select Backup Archive',
+            properties: ['openFile'],
+            filters: [
+              { name: 'AF Shoes ERP Backups', extensions: ['afbak', 'enc', 'bak'] },
+              { name: 'All Files', extensions: ['*'] }
+            ]
+          })
+        : await dialog.showOpenDialog({
+            title: 'Select Backup Archive',
+            properties: ['openFile'],
+            filters: [
+              { name: 'AF Shoes ERP Backups', extensions: ['afbak', 'enc', 'bak'] },
+              { name: 'All Files', extensions: ['*'] }
+            ]
+          })
+      if (res.canceled || res.filePaths.length === 0) return { ok: true, data: null }
+      return { ok: true, data: res.filePaths[0] }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:create-manual', async (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Manual Backup')
+      const input = CreateManualBackupInputSchema.parse(rawInput ?? {})
+      const entry = await createBackupPackage({
+        db: getDatabase(),
+        dataDir: dataDirectory,
+        documentsDir: app.getPath('documents'),
+        appVersion: app.getVersion(),
+        trigger: 'manual',
+        destinationDir: input.destinationDir,
+        includeImages: input.includeImages,
+        encrypt: input.encrypt,
+        password: input.password
+      })
+      return { ok: true, data: entry }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:verify', async (_event, rawPath: unknown) => {
+    try {
+      requireOwner('Verify Backup')
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        throw new Error('Backup file path is required.')
+      }
+      const { report } = await validateBackupForRestore({
+        backupPath: rawPath.trim(),
+        dataDir: dataDirectory
+      })
+      return { ok: true, data: report }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:delete', (_event, rawPath: unknown) => {
+    try {
+      requireOwner('Delete Backup')
+      if (typeof rawPath !== 'string' || !rawPath.trim()) {
+        throw new Error('Backup file path is required.')
+      }
+      return { ok: true, data: deleteBackupFile(dataDirectory, app.getPath('documents'), rawPath.trim()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:update-settings', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Backup Settings')
+      const cfg = saveBackupConfig(dataDirectory, app.getPath('documents'), rawInput ?? {})
+      return { ok: true, data: cfg }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:preview-retention', (_event, rawOverride: unknown) => {
+    try {
+      requireOwner('Preview Backup Retention')
+      const parsed = rawOverride ? BackupConfigSchema.partial().parse(rawOverride) : undefined
+      return {
+        ok: true,
+        data: previewRetentionCleanup(dataDirectory, app.getPath('documents'), parsed)
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:run-retention', () => {
+    try {
+      requireOwner('Run Backup Retention Cleanup')
+      return { ok: true, data: runRetentionCleanup(dataDirectory, app.getPath('documents')) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:validate-restore', async (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Validate Restore Backup')
+      const input = ValidateRestoreInputSchema.parse(rawInput ?? {})
+      const { report } = await validateBackupForRestore({
+        backupPath: input.backupPath,
+        dataDir: dataDirectory,
+        password: input.password
+      })
+      return { ok: true, data: report }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:execute-restore', async (_event, rawInput: unknown) => {
+    try {
+      const actor = requireOwner('Execute Database Restore')
+      const input = ExecuteRestoreInputSchema.parse(rawInput ?? {})
+      const user = findUserById(getDatabase(), actor.userId)
+      if (!user || !verifyPassword(input.ownerCurrentPassword, user.passwordHash)) {
+        throw new Error('Owner password verification failed. Restore aborted.')
+      }
+      const result = await restoreBackupPackage({
+        backupPath: input.backupPath,
+        dataDir: dataDirectory,
+        password: input.password
+      })
+      return { ok: true, data: result }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  ipcMain.handle('backup:run-health-check', () => {
+    try {
+      requireOwner('Run Backup Health Check')
+      const recovery = detectAndRecoverInterruptedRestore(dataDirectory)
+      const db = getDatabase()
+      const integrity =
+        (db.pragma('integrity_check') as Array<{ integrity_check: string }>)[0]?.integrity_check ??
+        'unknown'
+      const fkIssues = (db.pragma('foreign_key_check') as unknown[]).length
+      return {
+        ok: true,
+        data: {
+          status: recovery.status,
+          message: recovery.message,
+          integrity,
+          fkIssues
+        }
       }
     } catch (err) {
       return formatError(err)
@@ -1088,6 +1312,11 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     app.setAppUserModelId('com.afshoes.erp')
     dataDirectory = process.env['AF_ERP_DATA_DIR']?.trim() || app.getPath('userData')
+    // Phase 09.5: Check & recover any interrupted restore journal BEFORE opening normal DB/UI
+    const startupRecovery = detectAndRecoverInterruptedRestore(dataDirectory)
+    if (startupRecovery.status !== 'clean' && startupRecovery.message) {
+      console.warn('[Phase 09.5 Recovery]', startupRecovery.status, startupRecovery.message)
+    }
     initDatabase(dataDirectory)
     attachSessionDatabase(
       () => getDatabase(),
@@ -1097,6 +1326,20 @@ if (!gotSingleInstanceLock) {
     )
     registerIpcHandlers()
     createMainWindow()
+
+    // Non-blocking unencrypted daily startup backup (approved OQ-02)
+    if (startupRecovery.status !== 'recovery_required') {
+      void runDailyStartupBackupIfNeeded(
+        getDatabase(),
+        dataDirectory,
+        app.getPath('documents'),
+        app.getVersion()
+      )
+        .then(() => runRetentionCleanup(dataDirectory, app.getPath('documents')))
+        .catch(() => {
+          // Non-fatal on startup; Owner can inspect in System Settings -> Backup & Restore
+        })
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

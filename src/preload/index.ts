@@ -133,6 +133,21 @@ const api: AfErpApi = {
   },
   audit: {
     list: (filter) => ipcRenderer.invoke('audit:list', filter)
+  },
+  backup: {
+    getDashboard: () => ipcRenderer.invoke('backup:get-dashboard'),
+    list: () => ipcRenderer.invoke('backup:list'),
+    selectFolder: () => ipcRenderer.invoke('backup:select-folder'),
+    selectFile: () => ipcRenderer.invoke('backup:select-file'),
+    createManual: (input) => ipcRenderer.invoke('backup:create-manual', input),
+    verify: (filePath) => ipcRenderer.invoke('backup:verify', filePath),
+    deleteBackup: (filePath) => ipcRenderer.invoke('backup:delete', filePath),
+    updateSettings: (input) => ipcRenderer.invoke('backup:update-settings', input),
+    previewRetention: (override) => ipcRenderer.invoke('backup:preview-retention', override),
+    runRetention: () => ipcRenderer.invoke('backup:run-retention'),
+    validateRestore: (input) => ipcRenderer.invoke('backup:validate-restore', input),
+    executeRestore: (input) => ipcRenderer.invoke('backup:execute-restore', input),
+    runHealthCheck: () => ipcRenderer.invoke('backup:run-health-check')
   }
 }
 

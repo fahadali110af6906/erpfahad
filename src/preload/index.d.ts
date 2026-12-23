@@ -268,6 +268,52 @@ export interface FactoryLedgerBridgeApi {
   printStatement: (filter: Partial<FactoryStatementFilter>) => Promise<CatalogApiResult<boolean>>
 }
 
+import type {
+  BackupCatalogEntry,
+  BackupConfig,
+  BackupDashboardDto,
+  CreateManualBackupInput,
+  ExecuteRestoreInput,
+  RestoreValidationReport,
+  RetentionPreviewResult,
+  ValidateRestoreInput
+} from '../shared/backup'
+
+export interface BackupBridgeApi {
+  getDashboard: () => Promise<CatalogApiResult<BackupDashboardDto>>
+  list: () => Promise<CatalogApiResult<BackupCatalogEntry[]>>
+  selectFolder: () => Promise<CatalogApiResult<string | null>>
+  selectFile: () => Promise<CatalogApiResult<string | null>>
+  createManual: (input: CreateManualBackupInput) => Promise<CatalogApiResult<BackupCatalogEntry>>
+  verify: (filePath: string) => Promise<CatalogApiResult<RestoreValidationReport>>
+  deleteBackup: (filePath: string) => Promise<CatalogApiResult<{ deleted: boolean }>>
+  updateSettings: (input: BackupConfig) => Promise<CatalogApiResult<BackupConfig>>
+  previewRetention: (
+    override?: Partial<BackupConfig>
+  ) => Promise<CatalogApiResult<RetentionPreviewResult>>
+  runRetention: () => Promise<
+    CatalogApiResult<{ deletedCount: number; capConflict: boolean; capConflictMessage: string | null }>
+  >
+  validateRestore: (input: ValidateRestoreInput) => Promise<CatalogApiResult<RestoreValidationReport>>
+  executeRestore: (input: ExecuteRestoreInput) => Promise<
+    CatalogApiResult<{
+      restored: true
+      safetyDbPath: string | null
+      safetyImagesDir: string | null
+      schemaVersion: number
+      imageCount: number
+    }>
+  >
+  runHealthCheck: () => Promise<
+    CatalogApiResult<{
+      status: 'clean' | 'recovered_rollback' | 'recovered_finalized' | 'recovery_required'
+      message: string | null
+      integrity: string
+      fkIssues: number
+    }>
+  >
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -284,6 +330,7 @@ export interface AfErpApi {
   users: UsersBridgeApi
   security: SecurityBridgeApi
   audit: AuditBridgeApi
+  backup: BackupBridgeApi
 }
 
 declare global {
