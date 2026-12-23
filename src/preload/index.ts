@@ -254,6 +254,16 @@ const api: AfErpApi = {
     approve: (clearanceId) => ipcRenderer.invoke('clearance:approve', clearanceId),
     reverse: (input) => ipcRenderer.invoke('clearance:reverse', input),
     getReportSummary: () => ipcRenderer.invoke('clearance:report-summary')
+  },
+  delivery: {
+    listPersons: () => ipcRenderer.invoke('delivery:persons-list'),
+    createPerson: (input) => ipcRenderer.invoke('delivery:person-create', input),
+    setPersonActive: (id, isActive) => ipcRenderer.invoke('delivery:person-set-active', id, isActive),
+    listJobs: () => ipcRenderer.invoke('delivery:jobs-list'),
+    createJob: (input) => ipcRenderer.invoke('delivery:job-create', input),
+    assignPerson: (input) => ipcRenderer.invoke('delivery:job-assign', input),
+    transitionStatus: (input) => ipcRenderer.invoke('delivery:job-transition', input),
+    getPersonReport: () => ipcRenderer.invoke('delivery:person-report')
   }
 }
 

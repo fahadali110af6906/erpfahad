@@ -207,6 +207,22 @@ import {
   CreateClearanceDraftInputSchema,
   ReverseClearanceInputSchema
 } from '../shared/clearance'
+import {
+  assignDeliveryPerson,
+  createDeliveryJob,
+  createDeliveryPerson,
+  getDeliveryPersonReport,
+  listDeliveryJobs,
+  listDeliveryPersons,
+  setDeliveryPersonActive,
+  transitionDeliveryStatus
+} from './database/deliveryRepository'
+import {
+  AssignDeliveryPersonInputSchema,
+  CreateDeliveryJobInputSchema,
+  CreateDeliveryPersonInputSchema,
+  TransitionDeliveryStatusInputSchema
+} from '../shared/delivery'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1632,6 +1648,87 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('clearance.view', 'Get Clearance Report Summary')
       return { ok: true, data: getClearanceReportSummary(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 18 — Delivery Management IPC handlers
+  ipcMain.handle('delivery:persons-list', () => {
+    try {
+      requirePermission('delivery.view', 'List Delivery Persons')
+      return { ok: true, data: listDeliveryPersons(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:person-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Delivery Person')
+      return {
+        ok: true,
+        data: createDeliveryPerson(getDatabase(), CreateDeliveryPersonInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:person-set-active', (_event, id: number, isActive: boolean) => {
+    try {
+      requireOwner('Toggle Delivery Person Status')
+      return { ok: true, data: setDeliveryPersonActive(getDatabase(), Number(id), Boolean(isActive)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:jobs-list', () => {
+    try {
+      requirePermission('delivery.view', 'List Delivery Jobs')
+      return { ok: true, data: listDeliveryJobs(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:job-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Delivery Job')
+      return {
+        ok: true,
+        data: createDeliveryJob(getDatabase(), CreateDeliveryJobInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:job-assign', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Assign Delivery Person')
+      return {
+        ok: true,
+        data: assignDeliveryPerson(getDatabase(), AssignDeliveryPersonInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:job-transition', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Delivery Status')
+      return {
+        ok: true,
+        data: transitionDeliveryStatus(
+          getDatabase(),
+          TransitionDeliveryStatusInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('delivery:person-report', () => {
+    try {
+      requirePermission('delivery.view', 'Get Delivery Person Report')
+      return { ok: true, data: getDeliveryPersonReport(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }

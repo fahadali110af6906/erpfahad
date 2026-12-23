@@ -3175,6 +3175,120 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 15,
+    name: 'create_delivery_schema',
+    sql: `
+      -- 1. Delivery Person Master
+      CREATE TABLE IF NOT EXISTS delivery_persons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        vehicle_info TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+
+      -- 2. Delivery Jobs (strictly approved sales_invoices ONLY; UNIQUE invoice_id prevents duplicate dispatch)
+      CREATE TABLE IF NOT EXISTS delivery_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_no TEXT NOT NULL UNIQUE,
+        invoice_id INTEGER NOT NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        delivery_person_id INTEGER NULL,
+        address TEXT NOT NULL,
+        contact_phone TEXT NOT NULL,
+        instructions TEXT NOT NULL DEFAULT '',
+        promised_date TEXT NOT NULL,
+        delivery_charge_paisa INTEGER NOT NULL DEFAULT 0 CHECK (delivery_charge_paisa >= 0),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (
+          status IN ('pending', 'assigned', 'dispatched', 'delivered', 'partially_delivered', 'failed', 'returned')
+        ),
+        dispatched_at TEXT NULL,
+        delivered_at TEXT NULL,
+        receiver_name TEXT NULL,
+        evidence_note TEXT NULL,
+        failure_reason TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (delivery_person_id) REFERENCES delivery_persons(id) ON DELETE RESTRICT
+      );
+
+      -- 3. Immutable Delivery Event History
+      CREATE TABLE IF NOT EXISTS delivery_job_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id INTEGER NOT NULL,
+        from_status TEXT NULL,
+        to_status TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        handover_ref TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (job_id) REFERENCES delivery_jobs(id) ON DELETE RESTRICT
+      );
+      CREATE TRIGGER trg_delivery_events_no_update
+      BEFORE UPDATE ON delivery_job_events
+      BEGIN SELECT RAISE(ABORT, 'delivery_job_events is immutable.'); END;
+      CREATE TRIGGER trg_delivery_events_no_delete
+      BEFORE DELETE ON delivery_job_events
+      BEGIN SELECT RAISE(ABORT, 'delivery_job_events is immutable.'); END;
+
+      -- 4. Expand user_permissions delegable-only triggers for Phase 18
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view',
+        'clearance.view',
+        'delivery.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view',
+        'clearance.view',
+        'delivery.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 

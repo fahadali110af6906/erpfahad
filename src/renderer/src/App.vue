@@ -13,6 +13,7 @@ import SystemSettingsHub from './components/settings/SystemSettingsHub.vue'
 import CustomersHub from './components/customers/CustomersHub.vue'
 import SalesInvoicesHub from './components/sales/SalesInvoicesHub.vue'
 import CashBankHub from './components/cashBank/CashBankHub.vue'
+import DeliveryHub from './components/delivery/DeliveryHub.vue'
 import AuthGate from './components/auth/AuthGate.vue'
 import LockOverlay from './components/auth/LockOverlay.vue'
 import StatusBar from './components/StatusBar.vue'
@@ -95,6 +96,7 @@ onBeforeUnmount(() => {
         <CustomersHub v-else-if="store.activeModuleId === 'dealers-retailers'" />
         <SalesInvoicesHub v-else-if="store.activeModuleId === 'invoices-billing'" />
         <CashBankHub v-else-if="store.activeModuleId === 'cash-bank'" />
+        <DeliveryHub v-else-if="store.activeModuleId === 'cargo-bilty'" />
         <SystemSettingsHub v-else-if="store.activeModuleId === 'system-settings'" />
         <PlannedModuleView v-else />
       </main>

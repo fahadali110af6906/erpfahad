@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export const BACKUP_FORMAT_VERSION = 1
 export const MANIFEST_SCHEMA_VERSION = 1
-export const CURRENT_DB_SCHEMA_VERSION = 14
+export const CURRENT_DB_SCHEMA_VERSION = 15
 export const DEFAULT_BACKUP_FOLDER_NAME = 'AF-Shoes-ERP-Backups'
 export const MAX_ARCHIVE_ENTRIES = 5000
 export const MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB safety cap

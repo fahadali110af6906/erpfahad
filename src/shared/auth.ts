@@ -63,7 +63,9 @@ export const DELEGABLE_PERMISSION_KEYS = [
   // Phase 16 — Repair Management (delegable view)
   'repair.view',
   // Phase 17 — Clearance Management (delegable view)
-  'clearance.view'
+  'clearance.view',
+  // Phase 18 — Delivery Management (delegable view)
+  'delivery.view'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
@@ -149,7 +151,9 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'repair.cost.approve',
   // Phase 17 — Strictly Owner-only, non-delegable
   'clearance.approve',
-  'clearance.reverse'
+  'clearance.reverse',
+  // Phase 18 — Strictly Owner-only, non-delegable
+  'delivery.manage'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]

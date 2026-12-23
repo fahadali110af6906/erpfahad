@@ -564,6 +564,27 @@ export interface ClearanceBridgeApi {
   getReportSummary: () => Promise<CatalogApiResult<ClearanceReportSummary>>
 }
 
+import type {
+  AssignDeliveryPersonInput,
+  CreateDeliveryJobInput,
+  CreateDeliveryPersonInput,
+  DeliveryJobRecord,
+  DeliveryPersonRecord,
+  DeliveryPersonReportRow,
+  TransitionDeliveryStatusInput
+} from '../shared/delivery'
+
+export interface DeliveryBridgeApi {
+  listPersons: () => Promise<CatalogApiResult<DeliveryPersonRecord[]>>
+  createPerson: (input: CreateDeliveryPersonInput) => Promise<CatalogApiResult<DeliveryPersonRecord>>
+  setPersonActive: (id: number, isActive: boolean) => Promise<CatalogApiResult<DeliveryPersonRecord>>
+  listJobs: () => Promise<CatalogApiResult<DeliveryJobRecord[]>>
+  createJob: (input: CreateDeliveryJobInput) => Promise<CatalogApiResult<DeliveryJobRecord>>
+  assignPerson: (input: AssignDeliveryPersonInput) => Promise<CatalogApiResult<DeliveryJobRecord>>
+  transitionStatus: (input: TransitionDeliveryStatusInput) => Promise<CatalogApiResult<DeliveryJobRecord>>
+  getPersonReport: () => Promise<CatalogApiResult<DeliveryPersonReportRow[]>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -590,6 +611,7 @@ export interface AfErpApi {
   claims: CustomerClaimBridgeApi
   repairs: RepairBridgeApi
   clearance: ClearanceBridgeApi
+  delivery: DeliveryBridgeApi
 }
 
 declare global {
