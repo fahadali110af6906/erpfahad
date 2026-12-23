@@ -51,7 +51,10 @@ export const DELEGABLE_PERMISSION_KEYS = [
   'customer_receipt.draft.create',
   // Phase 12 — Cash & Bank Management (delegable draft/view)
   'cash_bank.view',
-  'cash_bank.voucher.draft'
+  'cash_bank.voucher.draft',
+  // Phase 13 — Raw Material Management (delegable view/draft)
+  'raw_material.view',
+  'raw_material.draft'
 ] as const
 
 export const DEFAULT_SALESMAN_PERMISSIONS = [
@@ -116,7 +119,14 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'cash_bank.closing.manage',
   'cash_bank.reconcile.manage',
   'cash_bank.reverse',
-  'cash_bank.link.manage'
+  'cash_bank.link.manage',
+  // Phase 13 — Strictly Owner-only, non-delegable
+  'raw_material.manage',
+  'raw_material.purchase.manage',
+  'raw_material.issue.manage',
+  'raw_material.return.manage',
+  'raw_material.wastage.approve',
+  'raw_material.adjust.approve'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]

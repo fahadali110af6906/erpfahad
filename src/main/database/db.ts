@@ -2502,6 +2502,206 @@ const MIGRATIONS: Migration[] = [
         insertCat.run(code, name, now)
       }
     }
+  },
+  {
+    version: 10,
+    name: 'create_raw_materials_schema',
+    sql: `
+      -- 1. Configurable Raw Material Categories (Sole, Upper, Tie, Baker, Owner-defined)
+      CREATE TABLE IF NOT EXISTS raw_material_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+
+      -- 2. Raw Material Catalog (quantities in milli-units, WAC cost in integer paisa)
+      CREATE TABLE IF NOT EXISTS raw_materials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        category_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        base_unit TEXT NOT NULL CHECK (base_unit IN ('pcs', 'pair', 'dozen', 'meter', 'yard', 'kg', 'gram', 'sheet', 'roll', 'liter')),
+        specification TEXT NOT NULL DEFAULT '',
+        variant TEXT NOT NULL DEFAULT '',
+        reorder_threshold_milli INTEGER NOT NULL DEFAULT 0 CHECK (reorder_threshold_milli >= 0),
+        avg_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (avg_cost_paisa >= 0),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (category_id) REFERENCES raw_material_categories(id) ON DELETE RESTRICT
+      );
+
+      -- 3. Raw Material Suppliers (vendor directory ONLY — factories/artisans remain unified in factories.id)
+      CREATE TABLE IF NOT EXISTS raw_material_suppliers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL DEFAULT '',
+        city TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+
+      -- 4. Raw Material Purchases & Goods Receiving
+      CREATE TABLE IF NOT EXISTS raw_material_purchases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_no TEXT NOT NULL UNIQUE,
+        supplier_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        purchase_date TEXT NOT NULL,
+        reference_no TEXT NOT NULL,
+        total_amount_paisa INTEGER NOT NULL CHECK (total_amount_paisa >= 0),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(supplier_id, reference_no COLLATE NOCASE),
+        FOREIGN KEY (supplier_id) REFERENCES raw_material_suppliers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT
+      );
+
+      CREATE TABLE IF NOT EXISTS raw_material_purchase_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        purchase_id INTEGER NOT NULL,
+        material_id INTEGER NOT NULL,
+        qty_milli INTEGER NOT NULL CHECK (qty_milli > 0),
+        unit_cost_paisa INTEGER NOT NULL CHECK (unit_cost_paisa >= 0),
+        line_total_paisa INTEGER NOT NULL CHECK (line_total_paisa >= 0),
+        FOREIGN KEY (purchase_id) REFERENCES raw_material_purchases(id) ON DELETE RESTRICT,
+        FOREIGN KEY (material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT
+      );
+
+      -- 5. Traceable Material Issue to Unified Factory (factories.id)
+      CREATE TABLE IF NOT EXISTS raw_material_factory_issues (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        issue_no TEXT NOT NULL UNIQUE,
+        material_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        factory_id INTEGER NOT NULL,
+        design_id INTEGER NULL,
+        work_order_ref TEXT NOT NULL DEFAULT '',
+        issue_date TEXT NOT NULL,
+        reference_no TEXT NOT NULL,
+        issued_qty_milli INTEGER NOT NULL CHECK (issued_qty_milli > 0),
+        returned_qty_milli INTEGER NOT NULL DEFAULT 0 CHECK (returned_qty_milli >= 0),
+        consumed_qty_milli INTEGER NOT NULL DEFAULT 0 CHECK (consumed_qty_milli >= 0),
+        wastage_qty_milli INTEGER NOT NULL DEFAULT 0 CHECK (wastage_qty_milli >= 0),
+        unit_cost_paisa INTEGER NOT NULL CHECK (unit_cost_paisa >= 0),
+        issued_value_paisa INTEGER NOT NULL CHECK (issued_value_paisa >= 0),
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reconciled')),
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        CHECK (returned_qty_milli + consumed_qty_milli + wastage_qty_milli <= issued_qty_milli),
+        UNIQUE(factory_id, material_id, reference_no COLLATE NOCASE),
+        FOREIGN KEY (material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT
+      );
+
+      -- 6. Immutable Raw Material Stock Ledger
+      CREATE TABLE IF NOT EXISTS raw_material_ledger (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        material_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        factory_id INTEGER NULL,
+        design_id INTEGER NULL,
+        issue_id INTEGER NULL,
+        movement_date TEXT NOT NULL,
+        movement_type TEXT NOT NULL CHECK (
+          movement_type IN (
+            'opening',
+            'purchase_receive',
+            'issue_to_factory',
+            'return_from_factory',
+            'consumption',
+            'wastage',
+            'adjustment_in',
+            'adjustment_out'
+          )
+        ),
+        qty_delta_milli INTEGER NOT NULL,
+        unit_cost_paisa INTEGER NOT NULL CHECK (unit_cost_paisa >= 0),
+        total_cost_paisa INTEGER NOT NULL CHECK (total_cost_paisa >= 0),
+        reference_no TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (material_id) REFERENCES raw_materials(id) ON DELETE RESTRICT,
+        FOREIGN KEY (location_id) REFERENCES stock_locations(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (issue_id) REFERENCES raw_material_factory_issues(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_rm_ledger_mat_loc ON raw_material_ledger(material_id, location_id);
+      CREATE INDEX IF NOT EXISTS idx_rm_ledger_factory ON raw_material_ledger(factory_id, movement_date);
+
+      CREATE TRIGGER trg_rm_ledger_no_update
+      BEFORE UPDATE ON raw_material_ledger
+      BEGIN SELECT RAISE(ABORT, 'raw_material_ledger is immutable.'); END;
+      CREATE TRIGGER trg_rm_ledger_no_delete
+      BEFORE DELETE ON raw_material_ledger
+      BEGIN SELECT RAISE(ABORT, 'raw_material_ledger is immutable.'); END;
+
+      -- 7. Expand user_permissions delegable-only triggers for Phase 13 keys
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `,
+    afterSql: (db) => {
+      const now = new Date().toISOString()
+      const ins = db.prepare(
+        `INSERT OR IGNORE INTO raw_material_categories (code, name, is_active, created_at) VALUES (?, ?, 1, ?)`
+      )
+      for (const [code, name] of [
+        ['SOLE', 'Sole'],
+        ['UPPER', 'Upper'],
+        ['TIE', 'Tie'],
+        ['BAKER', 'Baker'],
+        ['OTHER', 'Other Material']
+      ]) {
+        ins.run(code, name, now)
+      }
+    }
   }
 ]
 

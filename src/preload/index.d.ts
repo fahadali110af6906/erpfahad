@@ -448,6 +448,46 @@ export interface CashBankBridgeApi {
   reconcile: () => Promise<CatalogApiResult<CashBankReconciliationReport>>
 }
 
+import type {
+  CreateMaterialCategoryInput,
+  CreateMaterialInput,
+  CreateMaterialSupplierInput,
+  FactoryMaterialStatementRow,
+  IssueMaterialToFactoryInput,
+  MaterialAdjustmentInput,
+  MaterialCategoryRecord,
+  MaterialFactoryIssueRecord,
+  MaterialLedgerRow,
+  MaterialSupplierRecord,
+  MaterialValuationSummary,
+  RawMaterialRecord,
+  ReceiveMaterialPurchaseInput,
+  ReturnOrConsumeMaterialInput
+} from '../shared/rawMaterials'
+
+export interface RawMaterialBridgeApi {
+  listCategories: () => Promise<CatalogApiResult<MaterialCategoryRecord[]>>
+  createCategory: (input: CreateMaterialCategoryInput) => Promise<CatalogApiResult<MaterialCategoryRecord>>
+  listMaterials: () => Promise<CatalogApiResult<RawMaterialRecord[]>>
+  createMaterial: (input: CreateMaterialInput) => Promise<CatalogApiResult<RawMaterialRecord>>
+  listSuppliers: () => Promise<CatalogApiResult<MaterialSupplierRecord[]>>
+  createSupplier: (input: CreateMaterialSupplierInput) => Promise<CatalogApiResult<MaterialSupplierRecord>>
+  receivePurchase: (
+    input: ReceiveMaterialPurchaseInput
+  ) => Promise<CatalogApiResult<{ purchaseId: number; purchaseNo: string; totalAmountPaisa: number }>>
+  listIssues: () => Promise<CatalogApiResult<MaterialFactoryIssueRecord[]>>
+  issueToFactory: (
+    input: IssueMaterialToFactoryInput
+  ) => Promise<CatalogApiResult<MaterialFactoryIssueRecord>>
+  reconcileIssue: (
+    input: ReturnOrConsumeMaterialInput
+  ) => Promise<CatalogApiResult<MaterialFactoryIssueRecord>>
+  postAdjustment: (input: MaterialAdjustmentInput) => Promise<CatalogApiResult<RawMaterialRecord>>
+  listLedger: () => Promise<CatalogApiResult<MaterialLedgerRow[]>>
+  getFactoryStatement: (factoryId?: number) => Promise<CatalogApiResult<FactoryMaterialStatementRow[]>>
+  getValuationSummary: () => Promise<CatalogApiResult<MaterialValuationSummary>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -469,6 +509,7 @@ export interface AfErpApi {
   sales: SalesInvoiceBridgeApi
   receipts: CustomerReceiptBridgeApi
   cashBank: CashBankBridgeApi
+  rawMaterials: RawMaterialBridgeApi
 }
 
 declare global {

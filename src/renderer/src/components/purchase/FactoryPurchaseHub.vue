@@ -6,6 +6,7 @@ import PurchaseEntryTab from './PurchaseEntryTab.vue'
 import PurchaseHistoryTab from './PurchaseHistoryTab.vue'
 import PurchaseReportsTab from './PurchaseReportsTab.vue'
 import FactoryLedgerTab from '../factoryLedger/FactoryLedgerTab.vue'
+import RawMaterialsTab from './RawMaterialsTab.vue'
 
 const purchaseStore = usePurchaseStore()
 
@@ -15,7 +16,8 @@ const TABS: Array<{ id: PurchaseSubTab; label: string; color: string }> = [
   { id: 'inward', label: 'Goods Inward', color: '#20A168' },
   { id: 'factories', label: 'Factory Master', color: '#8651BB' },
   { id: 'reports', label: 'Purchase Reports', color: '#28A4B0' },
-  { id: 'ledger', label: 'Factory Ledger', color: '#54BE8E' }
+  { id: 'ledger', label: 'Factory Ledger', color: '#54BE8E' },
+  { id: 'raw-materials', label: 'Raw Materials', color: '#0F766E' }
 ]
 </script>
 
@@ -45,5 +47,6 @@ const TABS: Array<{ id: PurchaseSubTab; label: string; color: string }> = [
     <FactoryMasterTab v-else-if="purchaseStore.activeTab === 'factories'" />
     <PurchaseReportsTab v-else-if="purchaseStore.activeTab === 'reports'" />
     <FactoryLedgerTab v-else-if="purchaseStore.activeTab === 'ledger'" />
+    <RawMaterialsTab v-else-if="purchaseStore.activeTab === 'raw-materials'" />
   </div>
 </template>

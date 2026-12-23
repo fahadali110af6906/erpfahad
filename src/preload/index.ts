@@ -205,6 +205,22 @@ const api: AfErpApi = {
     performBankReconciliation: (input) =>
       ipcRenderer.invoke('cash-bank:bank-reconciliation-create', input),
     reconcile: () => ipcRenderer.invoke('cash-bank:reconcile')
+  },
+  rawMaterials: {
+    listCategories: () => ipcRenderer.invoke('raw-material:categories-list'),
+    createCategory: (input) => ipcRenderer.invoke('raw-material:category-create', input),
+    listMaterials: () => ipcRenderer.invoke('raw-material:list'),
+    createMaterial: (input) => ipcRenderer.invoke('raw-material:create', input),
+    listSuppliers: () => ipcRenderer.invoke('raw-material:suppliers-list'),
+    createSupplier: (input) => ipcRenderer.invoke('raw-material:supplier-create', input),
+    receivePurchase: (input) => ipcRenderer.invoke('raw-material:purchase-receive', input),
+    listIssues: () => ipcRenderer.invoke('raw-material:issues-list'),
+    issueToFactory: (input) => ipcRenderer.invoke('raw-material:issue-create', input),
+    reconcileIssue: (input) => ipcRenderer.invoke('raw-material:issue-reconcile', input),
+    postAdjustment: (input) => ipcRenderer.invoke('raw-material:adjustment-post', input),
+    listLedger: () => ipcRenderer.invoke('raw-material:ledger-list'),
+    getFactoryStatement: (factoryId) => ipcRenderer.invoke('raw-material:factory-statement', factoryId),
+    getValuationSummary: () => ipcRenderer.invoke('raw-material:valuation-summary')
   }
 }
 

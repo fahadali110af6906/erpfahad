@@ -126,6 +126,31 @@ import {
   ReverseFinancialItemInputSchema,
   UpdateFinancialAccountInputSchema
 } from '../shared/cashBank'
+import {
+  createMaterialCategory,
+  createMaterialSupplier,
+  createRawMaterial,
+  getFactoryMaterialStatement,
+  getMaterialValuationSummary,
+  issueMaterialToFactory,
+  listMaterialCategories,
+  listMaterialFactoryIssues,
+  listMaterialLedger,
+  listMaterialSuppliers,
+  listRawMaterials,
+  postMaterialAdjustment,
+  receiveMaterialPurchase,
+  reconcileMaterialIssue
+} from './database/rawMaterialRepository'
+import {
+  CreateMaterialCategoryInputSchema,
+  CreateMaterialInputSchema,
+  CreateMaterialSupplierInputSchema,
+  IssueMaterialToFactoryInputSchema,
+  MaterialAdjustmentInputSchema,
+  ReceiveMaterialPurchaseInputSchema,
+  ReturnOrConsumeMaterialInputSchema
+} from '../shared/rawMaterials'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1148,6 +1173,141 @@ function registerIpcHandlers(): void {
     try {
       requireOwner('Reconcile Cash & Bank')
       return { ok: true, data: reconcileCashBank(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 13 — Raw Material Management IPC handlers
+  ipcMain.handle('raw-material:categories-list', () => {
+    try {
+      requirePermission('raw_material.view', 'List Material Categories')
+      return { ok: true, data: listMaterialCategories(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:category-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Material Category')
+      return {
+        ok: true,
+        data: createMaterialCategory(getDatabase(), CreateMaterialCategoryInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:list', () => {
+    try {
+      requirePermission('raw_material.view', 'List Raw Materials')
+      return { ok: true, data: listRawMaterials(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Raw Material')
+      return {
+        ok: true,
+        data: createRawMaterial(getDatabase(), CreateMaterialInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:suppliers-list', () => {
+    try {
+      requirePermission('raw_material.view', 'List Material Suppliers')
+      return { ok: true, data: listMaterialSuppliers(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:supplier-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Material Supplier')
+      return {
+        ok: true,
+        data: createMaterialSupplier(getDatabase(), CreateMaterialSupplierInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:purchase-receive', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Receive Raw Material Purchase')
+      return {
+        ok: true,
+        data: receiveMaterialPurchase(getDatabase(), ReceiveMaterialPurchaseInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:issues-list', () => {
+    try {
+      requirePermission('raw_material.view', 'List Material Factory Issues')
+      return { ok: true, data: listMaterialFactoryIssues(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:issue-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Issue Raw Material to Factory')
+      return {
+        ok: true,
+        data: issueMaterialToFactory(getDatabase(), IssueMaterialToFactoryInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:issue-reconcile', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reconcile Material Issue')
+      return {
+        ok: true,
+        data: reconcileMaterialIssue(getDatabase(), ReturnOrConsumeMaterialInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:adjustment-post', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Post Raw Material Adjustment')
+      return {
+        ok: true,
+        data: postMaterialAdjustment(getDatabase(), MaterialAdjustmentInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:ledger-list', () => {
+    try {
+      requirePermission('raw_material.view', 'List Material Ledger')
+      return { ok: true, data: listMaterialLedger(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:factory-statement', (_event, factoryId?: number) => {
+    try {
+      requirePermission('raw_material.view', 'Factory Material Statement')
+      return { ok: true, data: getFactoryMaterialStatement(getDatabase(), factoryId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('raw-material:valuation-summary', () => {
+    try {
+      requirePermission('raw_material.view', 'Raw Material Valuation Summary')
+      return { ok: true, data: getMaterialValuationSummary(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }
