@@ -533,6 +533,22 @@ export interface CustomerClaimBridgeApi {
   getRecoveryReport: () => Promise<CatalogApiResult<FactoryRecoveryReportRow[]>>
 }
 
+import type {
+  ApproveRepairCostInput,
+  CreateRepairCaseInput,
+  RepairCaseRecord,
+  RepairFactoryReportRow,
+  TransitionRepairStatusInput
+} from '../shared/repairs'
+
+export interface RepairBridgeApi {
+  list: () => Promise<CatalogApiResult<RepairCaseRecord[]>>
+  create: (input: CreateRepairCaseInput) => Promise<CatalogApiResult<RepairCaseRecord>>
+  transition: (input: TransitionRepairStatusInput) => Promise<CatalogApiResult<RepairCaseRecord>>
+  approveCost: (input: ApproveRepairCostInput) => Promise<CatalogApiResult<RepairCaseRecord>>
+  getFactoryReport: () => Promise<CatalogApiResult<RepairFactoryReportRow[]>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -557,6 +573,7 @@ export interface AfErpApi {
   rawMaterials: RawMaterialBridgeApi
   production: ProductionBridgeApi
   claims: CustomerClaimBridgeApi
+  repairs: RepairBridgeApi
 }
 
 declare global {

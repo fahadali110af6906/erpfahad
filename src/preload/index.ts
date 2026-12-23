@@ -240,6 +240,13 @@ const api: AfErpApi = {
     dispatchReturn: (input) => ipcRenderer.invoke('customer-claim:dispatch-return', input),
     acknowledgeReturn: (input) => ipcRenderer.invoke('customer-claim:acknowledge-return', input),
     getRecoveryReport: () => ipcRenderer.invoke('customer-claim:recovery-report')
+  },
+  repairs: {
+    list: () => ipcRenderer.invoke('repair:list'),
+    create: (input) => ipcRenderer.invoke('repair:create', input),
+    transition: (input) => ipcRenderer.invoke('repair:transition', input),
+    approveCost: (input) => ipcRenderer.invoke('repair:approve-cost', input),
+    getFactoryReport: () => ipcRenderer.invoke('repair:factory-report')
   }
 }
 

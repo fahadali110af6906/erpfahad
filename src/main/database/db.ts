@@ -2961,6 +2961,125 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 13,
+    name: 'create_repairs_schema',
+    sql: `
+      -- 1. Repair Cases (factory always pays repair cost; repaired shoes return directly to customer; NEVER enters sellable stock)
+      CREATE TABLE IF NOT EXISTS repair_cases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repair_no TEXT NOT NULL UNIQUE,
+        claim_item_id INTEGER NULL UNIQUE,
+        customer_id INTEGER NOT NULL,
+        invoice_id INTEGER NULL,
+        design_id INTEGER NOT NULL,
+        color_id INTEGER NOT NULL,
+        size INTEGER NOT NULL CHECK (size BETWEEN 36 AND 41),
+        factory_id INTEGER NOT NULL,
+        defect_description TEXT NOT NULL,
+        repair_instructions TEXT NOT NULL DEFAULT '',
+        evidence_note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'created' CHECK (
+          status IN (
+            'created',
+            'sent_to_factory',
+            'received_by_factory',
+            'in_progress',
+            'repaired',
+            'qc_passed',
+            'returned_to_customer',
+            'failed',
+            'resolved_via_claim'
+          )
+        ),
+        due_date TEXT NULL,
+        repair_cost_paisa INTEGER NOT NULL DEFAULT 0 CHECK (repair_cost_paisa >= 0),
+        cost_approved INTEGER NOT NULL DEFAULT 0 CHECK (cost_approved IN (0, 1)),
+        factory_deduction_id INTEGER NULL UNIQUE,
+        factory_ledger_entry_id INTEGER NULL UNIQUE,
+        customer_returned_date TEXT NULL,
+        customer_ack_note TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (claim_item_id) REFERENCES customer_claim_items(id) ON DELETE RESTRICT,
+        FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
+        FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY (design_id) REFERENCES product_designs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (color_id) REFERENCES product_colors(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_id) REFERENCES factories(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_deduction_id) REFERENCES factory_deductions(id) ON DELETE RESTRICT,
+        FOREIGN KEY (factory_ledger_entry_id) REFERENCES factory_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_repair_cases_factory ON repair_cases(factory_id, status);
+
+      -- 2. Immutable Repair Status Event History
+      CREATE TABLE IF NOT EXISTS repair_case_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        repair_id INTEGER NOT NULL,
+        from_status TEXT NULL,
+        to_status TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        handover_ref TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (repair_id) REFERENCES repair_cases(id) ON DELETE RESTRICT
+      );
+      CREATE TRIGGER trg_repair_events_no_update
+      BEFORE UPDATE ON repair_case_events
+      BEGIN SELECT RAISE(ABORT, 'repair_case_events is immutable.'); END;
+      CREATE TRIGGER trg_repair_events_no_delete
+      BEFORE DELETE ON repair_case_events
+      BEGIN SELECT RAISE(ABORT, 'repair_case_events is immutable.'); END;
+
+      -- 3. Expand user_permissions delegable-only triggers for Phase 16
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_insert;
+      DROP TRIGGER IF EXISTS trg_user_permissions_delegable_only_update;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_insert
+      BEFORE INSERT ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+
+      CREATE TRIGGER trg_user_permissions_delegable_only_update
+      BEFORE UPDATE OF permission_key ON user_permissions
+      WHEN NEW.permission_key NOT IN (
+        'dashboard.view', 'catalog.view', 'catalog.create', 'catalog.edit',
+        'stock.view', 'stock.ledger.view', 'damaged.view', 'factory.view',
+        'purchase.view', 'purchase.draft.create', 'purchase.draft.edit',
+        'customer.view', 'customer.create', 'customer.edit',
+        'sales.invoice.view', 'sales.invoice.draft.create', 'sales.invoice.draft.edit',
+        'sales.discount.apply', 'customer_ledger.view',
+        'customer_receipt.view', 'customer_receipt.draft.create',
+        'cash_bank.view', 'cash_bank.voucher.draft',
+        'raw_material.view', 'raw_material.draft',
+        'production.view',
+        'customer_claim.view', 'customer_claim.create',
+        'repair.view'
+      )
+      BEGIN
+        SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
+      END;
+    `
   }
 ]
 

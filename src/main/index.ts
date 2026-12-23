@@ -184,6 +184,18 @@ import {
   RejectCustomerClaimInputSchema,
   SetClaimItemRoutingInputSchema
 } from '../shared/customerClaims'
+import {
+  approveRepairCostDeduction,
+  createRepairCase,
+  getRepairFactoryReport,
+  listRepairCases,
+  transitionRepairStatus
+} from './database/repairRepository'
+import {
+  ApproveRepairCostInputSchema,
+  CreateRepairCaseInputSchema,
+  TransitionRepairStatusInputSchema
+} from '../shared/repairs'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
   createCustomer,
@@ -1504,6 +1516,63 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('customer_claim.view', 'Get Factory Recovery Report')
       return { ok: true, data: getFactoryRecoveryReport(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 16 — Repair Management IPC handlers
+  ipcMain.handle('repair:list', () => {
+    try {
+      requirePermission('repair.view', 'List Repair Cases')
+      return { ok: true, data: listRepairCases(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('repair:create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Repair Case')
+      return {
+        ok: true,
+        data: createRepairCase(getDatabase(), CreateRepairCaseInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('repair:transition', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Repair Status')
+      return {
+        ok: true,
+        data: transitionRepairStatus(
+          getDatabase(),
+          TransitionRepairStatusInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('repair:approve-cost', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Approve Repair Cost')
+      return {
+        ok: true,
+        data: approveRepairCostDeduction(
+          getDatabase(),
+          ApproveRepairCostInputSchema.parse(rawInput ?? {})
+        )
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('repair:factory-report', () => {
+    try {
+      requirePermission('repair.view', 'Get Repair Factory Report')
+      return { ok: true, data: getRepairFactoryReport(getDatabase()) }
     } catch (err) {
       return formatError(err)
     }
