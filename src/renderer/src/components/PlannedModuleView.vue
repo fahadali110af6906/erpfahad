@@ -62,7 +62,7 @@ const iconMap: Record<string, Component> = {
     </p>
 
     <ul class="planned-rules-list">
-      <li>Phase 03 implements only the Windows desktop shell and Screen 01 Dashboard.</li>
+      <li>10 of 12 ERP ribbon modules are active; this module is reserved for a future phase.</li>
       <li>No fake CRUD, invoices, payments, stock movements, or accounting ledgers are created.</li>
       <li>Locked business rules (6-pair / 12-pair complete packets, sizes 36–41, separate customer &amp; factory ledgers, owner invoice approval gate) will be enforced when this module is implemented.</li>
     </ul>

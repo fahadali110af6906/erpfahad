@@ -116,7 +116,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#FB6969',
     gradientEnd: '#F05C6C',
     mappedScreen: 'Screen 01 — Core Dashboard',
-    phaseNote: 'Active in Phase 03 (Synthetic Demo Data)'
+    phaseNote: 'Active — Live role-aware SQLite dashboard for Owner and Salesman.'
   },
   {
     id: 'stock-inventory',
@@ -126,7 +126,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#F39A40',
     gradientEnd: '#EB8833',
     mappedScreen: 'Screens 02 & 03 — Products & Design Catalog',
-    phaseNote: 'Active in Phase 04 — design master data, colors, packing matrix (36–41), pricing & images (SQLite).'
+    phaseNote: 'Active — Design catalog, stock overview, transfers, adjustments, damaged stock, and clearance.'
   },
   {
     id: 'carton-matrix',
@@ -136,7 +136,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#9C60D1',
     gradientEnd: '#8146BC',
     mappedScreen: 'Screen 05 — Size & Carton Matrix Stock',
-    phaseNote: 'Planned for a future phase — complete packet sales only (6-pair or 12-pair sets).'
+    phaseNote: 'Active — Complete 6-pair and 12-pair packet matrix across sizes 36–41.'
   },
   {
     id: 'wholesale-bookings',
@@ -145,8 +145,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'ShoppingCart',
     gradientStart: '#32AEB8',
     gradientEnd: '#27A3BB',
-    mappedScreen: 'Screen 07 — New Sales Invoice / Order Entry',
-    phaseNote: 'Planned for a future phase — orders initially create draft invoices pending owner approval.'
+    mappedScreen: 'Screen 07 — Wholesale Bookings (Planned)',
+    phaseNote: 'Planned for a future phase — sales draft invoices are currently handled under Invoices & Billing.'
   },
   {
     id: 'dealers-retailers',
@@ -156,7 +156,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#4CBA7B',
     gradientEnd: '#37A671',
     mappedScreen: 'Screen 09 — Dealer List & Credit Ledgers',
-    phaseNote: 'Planned for a future phase — customer ledgers remain strictly separate from factory ledgers.'
+    phaseNote: 'Active — Customers, DR/CR ledgers, receipts, claims, and repairs.'
   },
   {
     id: 'factory-purchase',
@@ -166,7 +166,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#DF6941',
     gradientEnd: '#CA4D2F',
     mappedScreen: 'Screens 06, 10, 11 & 12 — Factory & Production',
-    phaseNote: 'Planned for a future phase — factory labor, raw material deductions, and inward batches.'
+    phaseNote: 'Active — Factory master, purchases, inward batches, unified factory ledger, raw materials, and production.'
   },
   {
     id: 'cargo-bilty',
@@ -175,8 +175,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'Truck',
     gradientStart: '#4771D5',
     gradientEnd: '#365CC2',
-    mappedScreen: 'No dedicated mockup on board (follow locked shell)',
-    phaseNote: 'Planned for a future phase — bilty and cargo dispatch records.'
+    mappedScreen: 'Delivery Management — Riders & POD',
+    phaseNote: 'Active — Approved invoice delivery jobs, riders, dispatch, failed/redelivery, and proof of delivery.'
   },
   {
     id: 'invoices-billing',
@@ -185,8 +185,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'FileText',
     gradientStart: '#E8B341',
     gradientEnd: '#DC9C30',
-    mappedScreen: 'Screen 08 — Owner Pending Invoice Approval Queue',
-    phaseNote: 'Planned for a future phase — only owner approval finalizes a draft invoice.'
+    mappedScreen: 'Screen 08 — Sales Invoices & Owner Approval Queue',
+    phaseNote: 'Active — Draft invoices, Owner approval gate, immutable numbering, and reversal.'
   },
   {
     id: 'cash-bank',
@@ -196,7 +196,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#54BE8E',
     gradientEnd: '#48B58C',
     mappedScreen: 'Screen 13 — Cash, Bank & Mobile Accounts',
-    phaseNote: 'Planned for a future phase — payments, bank, and cash register accounting.'
+    phaseNote: 'Active — Cash, bank, JazzCash/Easypaisa accounts, vouchers, expenses, and reconciliation.'
   },
   {
     id: 'reports-bi',
@@ -206,7 +206,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     gradientStart: '#A15AD4',
     gradientEnd: '#8848C3',
     mappedScreen: 'Screen 14 — Sales & Financial Reports',
-    phaseNote: 'Planned for a future phase — wholesale, stock, dealer, and factory summaries.'
+    phaseNote: 'Active — Executive analytics, aging, stock/factory summaries, and safe CSV export.'
   },
   {
     id: 'staff-payroll',
@@ -215,7 +215,7 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'Users',
     gradientStart: '#4798D7',
     gradientEnd: '#4187CF',
-    mappedScreen: 'No dedicated mockup on board (follow locked shell)',
+    mappedScreen: 'Staff & Payroll (Planned)',
     phaseNote: 'Planned for a future phase — staff management and payroll.'
   },
   {
@@ -225,8 +225,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'Settings',
     gradientStart: '#ED5472',
     gradientEnd: '#E24675',
-    mappedScreen: 'Screen 15 — Urdu RTL Mode & System Configuration',
-    phaseNote: 'Planned for a future phase — full settings, roles, and Urdu translations.'
+    mappedScreen: 'Screen 15 — Security, Backup & Urdu RTL',
+    phaseNote: 'Active — Users, RBAC, security settings, immutable audit trail, and Backup & Restore.'
   }
 ]
 
@@ -237,8 +237,8 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     label: 'File',
     items: [
       { label: 'Dashboard Home', action: 'navigate', targetModule: 'dashboard' },
-      { label: 'Database Backup (Future Phase)', action: 'disabled', disabledReason: 'No database in Phase 03' },
-      { label: 'Print Setup (Future Phase)', action: 'disabled', disabledReason: 'Print layouts planned later' }
+      { label: 'Backup & Restore', action: 'navigate', targetModule: 'system-settings' },
+      { label: 'Print Setup (Planned)', action: 'disabled', disabledReason: 'Dedicated print setup planned later' }
     ]
   },
   {
@@ -246,7 +246,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     label: 'Edit',
     items: [
       { label: 'Toggle Direction (LTR / RTL)', action: 'toggle-rtl' },
-      { label: 'Preferences (Future Phase)', action: 'navigate', targetModule: 'system-settings' }
+      { label: 'Preferences', action: 'navigate', targetModule: 'system-settings' }
     ]
   },
   {
@@ -255,7 +255,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     items: [
       { label: 'Stock & Inventory', action: 'navigate', targetModule: 'stock-inventory' },
       { label: 'Carton & Size Matrix (36-41)', action: 'navigate', targetModule: 'carton-matrix' },
-      { label: 'Wholesale Bookings', action: 'navigate', targetModule: 'wholesale-bookings' },
+      { label: 'Wholesale Bookings (Planned)', action: 'navigate', targetModule: 'wholesale-bookings' },
       { label: 'Dealers & Retailers', action: 'navigate', targetModule: 'dealers-retailers' },
       { label: 'Factory Purchase', action: 'navigate', targetModule: 'factory-purchase' }
     ]
@@ -264,46 +264,46 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     id: 'sales',
     label: 'Sales',
     items: [
-      { label: 'New Wholesale Booking (Planned)', action: 'navigate', targetModule: 'wholesale-bookings' },
-      { label: 'Invoice Approval Queue (Planned)', action: 'navigate', targetModule: 'invoices-billing' }
+      { label: 'Wholesale Bookings (Planned)', action: 'navigate', targetModule: 'wholesale-bookings' },
+      { label: 'Invoices & Approval Queue', action: 'navigate', targetModule: 'invoices-billing' }
     ]
   },
   {
     id: 'inventory',
     label: 'Inventory',
     items: [
-      { label: 'Products & Design Catalog (Planned)', action: 'navigate', targetModule: 'stock-inventory' },
-      { label: 'Size & Carton Matrix (36-41) (Planned)', action: 'navigate', targetModule: 'carton-matrix' }
+      { label: 'Products & Design Catalog', action: 'navigate', targetModule: 'stock-inventory' },
+      { label: 'Size & Carton Matrix (36-41)', action: 'navigate', targetModule: 'carton-matrix' }
     ]
   },
   {
     id: 'purchases',
     label: 'Purchases',
     items: [
-      { label: 'Factory Purchase & Inward (Planned)', action: 'navigate', targetModule: 'factory-purchase' },
-      { label: 'Material Issue & Labor (Planned)', action: 'navigate', targetModule: 'factory-purchase' }
+      { label: 'Factory Purchase & Inward', action: 'navigate', targetModule: 'factory-purchase' },
+      { label: 'Raw Materials & Production', action: 'navigate', targetModule: 'factory-purchase' }
     ]
   },
   {
     id: 'accounts',
     label: 'Accounts',
     items: [
-      { label: 'Dealer Credit Ledgers (Planned)', action: 'navigate', targetModule: 'dealers-retailers' },
-      { label: 'Cash & Bank Accounts (Planned)', action: 'navigate', targetModule: 'cash-bank' }
+      { label: 'Dealer Credit Ledgers', action: 'navigate', targetModule: 'dealers-retailers' },
+      { label: 'Cash & Bank Accounts', action: 'navigate', targetModule: 'cash-bank' }
     ]
   },
   {
     id: 'cargo',
     label: 'Cargo & Bilty',
     items: [
-      { label: 'Cargo & Bilty Dispatch (Planned)', action: 'navigate', targetModule: 'cargo-bilty' }
+      { label: 'Delivery & Dispatch', action: 'navigate', targetModule: 'cargo-bilty' }
     ]
   },
   {
     id: 'reports',
     label: 'Reports',
     items: [
-      { label: 'Sales & Financial Reports (Planned)', action: 'navigate', targetModule: 'reports-bi' }
+      { label: 'Sales & Financial Reports', action: 'navigate', targetModule: 'reports-bi' }
     ]
   },
   {
@@ -312,7 +312,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     items: [
       { label: 'Switch LTR / Urdu RTL Layout', action: 'toggle-rtl' },
       { label: 'Staff & Payroll (Planned)', action: 'navigate', targetModule: 'staff-payroll' },
-      { label: 'System Settings (Planned)', action: 'navigate', targetModule: 'system-settings' }
+      { label: 'System Settings', action: 'navigate', targetModule: 'system-settings' }
     ]
   },
   {

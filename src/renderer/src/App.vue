@@ -120,18 +120,19 @@ onBeforeUnmount(() => {
       <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
         <h3 id="about-title">About AF Shoes ERP v6.0</h3>
         <p>
-          <strong>Phase 03 — Windows Desktop Application Shell</strong><br />
+          <strong>Ladies Shoes Wholesale Desktop ERP</strong><br />
           Approved UI Reference: <code>Gemini_Generated_Image_00f3d48071cf184b.jpeg</code>
         </p>
         <p v-if="appInfo">
-          Shell Version: {{ appInfo.version }}<br />
+          Application Version: {{ appInfo.version }}<br />
           Electron: {{ appInfo.electronVersion }} &nbsp;|&nbsp;
           Chrome: {{ appInfo.chromeVersion }} &nbsp;|&nbsp;
           Node: {{ appInfo.nodeVersion }}
         </p>
         <p style="font-size: 11px; color: #64748b">
-          This build uses synthetic demo data only. Database, accounting, inventory transactions,
-          and remote portals are reserved for future phases.
+          Offline-first SQLite desktop ERP (Schema v15) with Role-Based Access Control, Unified
+          Factory &amp; Customer Ledgers, Stock, Sales, Payments, Claims, Repairs, Clearance,
+          Delivery, Reports, and Backup &amp; Restore.
         </p>
         <div style="text-align: end; margin-top: 12px">
           <button
