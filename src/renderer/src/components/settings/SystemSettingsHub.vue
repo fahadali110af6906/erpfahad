@@ -6,15 +6,32 @@ import {
   type SecuritySettingsDto,
   type UserWithPermissionsDto
 } from '../../../../shared/auth'
+import { useAppStore } from '../../stores/appStore'
 import { useAuthStore } from '../../stores/authStore'
 import AuditTrailTab from './AuditTrailTab.vue'
 import BackupRestoreTab from './BackupRestoreTab.vue'
 
+const appStore = useAppStore()
 const authStore = useAuthStore()
 
 type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'backup' | 'my-password'
 
 const activeTab = ref<SettingsTab>(authStore.isOwner ? 'users' : 'my-password')
+
+function applyPendingSettingsTab(): void {
+  const requested = appStore.consumePendingSettingsTab()
+  if (requested === 'backup' && authStore.isOwner) {
+    activeTab.value = 'backup'
+  }
+}
+
+applyPendingSettingsTab()
+watch(
+  () => appStore.pendingSettingsTab,
+  (tab) => {
+    if (tab) applyPendingSettingsTab()
+  }
+)
 const notice = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 
 // Users

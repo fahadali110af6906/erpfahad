@@ -39,6 +39,7 @@ export interface MenuItemDef {
   shortcut?: string
   action?: 'navigate' | 'toggle-rtl' | 'about' | 'minimize' | 'maximize' | 'disabled'
   targetModule?: RibbonModuleId
+  targetSubTab?: string
   disabledReason?: string
 }
 
@@ -237,7 +238,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     label: 'File',
     items: [
       { label: 'Dashboard Home', action: 'navigate', targetModule: 'dashboard' },
-      { label: 'Backup & Restore', action: 'navigate', targetModule: 'system-settings' },
+      { label: 'Backup & Restore', action: 'navigate', targetModule: 'system-settings', targetSubTab: 'backup' },
       { label: 'Print Setup (Planned)', action: 'disabled', disabledReason: 'Dedicated print setup planned later' }
     ]
   },

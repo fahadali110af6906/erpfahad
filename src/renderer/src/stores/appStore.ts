@@ -9,6 +9,7 @@ import {
 
 export const useAppStore = defineStore('app', () => {
   const activeModuleId = ref<RibbonModuleId>('dashboard')
+  const pendingSettingsTab = ref<string | null>(null)
   const direction = ref<'ltr' | 'rtl'>('ltr')
   const selectedGodown = ref<string>(GODOWN_OPTIONS[0])
   const searchQuery = ref<string>('')
@@ -21,8 +22,15 @@ export const useAppStore = defineStore('app', () => {
     return RIBBON_TILES.find((t) => t.id === activeModuleId.value) ?? RIBBON_TILES[0]
   })
 
-  function navigateTo(moduleId: RibbonModuleId): void {
+  function navigateTo(moduleId: RibbonModuleId, subTab?: string): void {
     activeModuleId.value = moduleId
+    pendingSettingsTab.value = moduleId === 'system-settings' ? (subTab ?? null) : null
+  }
+
+  function consumePendingSettingsTab(): string | null {
+    const tab = pendingSettingsTab.value
+    pendingSettingsTab.value = null
+    return tab
   }
 
   function toggleDirection(): void {
@@ -52,6 +60,7 @@ export const useAppStore = defineStore('app', () => {
   return {
     activeModuleId,
     activeModule,
+    pendingSettingsTab,
     direction,
     selectedGodown,
     searchQuery,
@@ -60,6 +69,7 @@ export const useAppStore = defineStore('app', () => {
     aboutDialogOpen,
     isMaximized,
     navigateTo,
+    consumePendingSettingsTab,
     toggleDirection,
     showNotice,
     setMaximized

@@ -2,8 +2,10 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { TOP_MENU_GROUPS, type MenuItemDef } from '../data/demoData'
 import { useAppStore } from '../stores/appStore'
+import { useAuthStore } from '../stores/authStore'
 
 const store = useAppStore()
+const authStore = useAuthStore()
 const openMenuId = ref<string | null>(null)
 const menuRoot = ref<HTMLElement | null>(null)
 
@@ -20,7 +22,11 @@ function handleHover(id: string): void {
 async function triggerItem(item: MenuItemDef): Promise<void> {
   openMenuId.value = null
   if (item.action === 'navigate' && item.targetModule) {
-    store.navigateTo(item.targetModule)
+    if (item.targetModule === 'system-settings' && item.targetSubTab === 'backup' && !authStore.isOwner) {
+      store.showNotice('Access Restricted: Backup & Restore requires Owner permission.')
+      return
+    }
+    store.navigateTo(item.targetModule, item.targetSubTab)
   } else if (item.action === 'toggle-rtl') {
     store.toggleDirection()
   } else if (item.action === 'about') {
