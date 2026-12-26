@@ -588,9 +588,53 @@ export interface DeliveryBridgeApi {
 }
 
 import type { ErpExecutiveAnalytics, ReportDateRange } from '../shared/reports'
+import type {
+  AdjustPayrollDraftLineInput,
+  ChangeEmployeeSalaryInput,
+  CreateEmployeeInput,
+  EmployeeAttendanceRecord,
+  EmployeePaymentRecord,
+  EmployeeRecord,
+  EmployeeSalaryHistoryRecord,
+  EmployeeStatementResult,
+  GeneratePayrollDraftInput,
+  MonthlyAttendanceSummary,
+  PayrollRunRecord,
+  RecordAttendanceInput,
+  RecordEmployeePaymentInput,
+  ReverseEmployeePaymentInput,
+  ReversePayrollRunInput,
+  SetEmployeeStatusInput,
+  StaffPayrollSettingsDto,
+  UpdateEmployeeInput,
+  UpdateStaffPayrollSettingsInput
+} from '../shared/staffPayroll'
 
 export interface ReportsBridgeApi {
   getExecutiveAnalytics: (range?: ReportDateRange) => Promise<CatalogApiResult<ErpExecutiveAnalytics>>
+}
+
+export interface StaffPayrollBridgeApi {
+  getSettings: () => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
+  updateSettings: (input: UpdateStaffPayrollSettingsInput) => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
+  listEmployees: () => Promise<CatalogApiResult<EmployeeRecord[]>>
+  createEmployee: (input: CreateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  updateEmployee: (input: UpdateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  setEmployeeStatus: (input: SetEmployeeStatusInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  changeSalary: (input: ChangeEmployeeSalaryInput) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord>>
+  getSalaryHistory: (employeeId: number) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord[]>>
+  recordAttendance: (input: RecordAttendanceInput) => Promise<CatalogApiResult<EmployeeAttendanceRecord>>
+  listAttendanceByDate: (date: string) => Promise<CatalogApiResult<EmployeeAttendanceRecord[]>>
+  getMonthlyAttendanceSummary: (year: number, month: number) => Promise<CatalogApiResult<MonthlyAttendanceSummary[]>>
+  listPayrollRuns: () => Promise<CatalogApiResult<PayrollRunRecord[]>>
+  generatePayrollDraft: (input: GeneratePayrollDraftInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  adjustPayrollDraftLine: (input: AdjustPayrollDraftLineInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  approvePayrollRun: (payrollRunId: number) => Promise<CatalogApiResult<PayrollRunRecord>>
+  reversePayrollRun: (input: ReversePayrollRunInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  recordPayment: (input: RecordEmployeePaymentInput) => Promise<CatalogApiResult<EmployeePaymentRecord>>
+  reversePayment: (input: ReverseEmployeePaymentInput) => Promise<CatalogApiResult<EmployeePaymentRecord>>
+  listPayments: (employeeId?: number) => Promise<CatalogApiResult<EmployeePaymentRecord[]>>
+  getStatement: (employeeId: number) => Promise<CatalogApiResult<EmployeeStatementResult>>
 }
 
 export interface AfErpApi {
@@ -621,6 +665,7 @@ export interface AfErpApi {
   clearance: ClearanceBridgeApi
   delivery: DeliveryBridgeApi
   reports: ReportsBridgeApi
+  staffPayroll: StaffPayrollBridgeApi
 }
 
 declare global {

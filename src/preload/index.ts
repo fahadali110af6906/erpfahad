@@ -268,6 +268,29 @@ const api: AfErpApi = {
   },
   reports: {
     getExecutiveAnalytics: (range) => ipcRenderer.invoke('reports:executive', range)
+  },
+  staffPayroll: {
+    getSettings: () => ipcRenderer.invoke('staff:settings-get'),
+    updateSettings: (input) => ipcRenderer.invoke('staff:settings-update', input),
+    listEmployees: () => ipcRenderer.invoke('staff:employees-list'),
+    createEmployee: (input) => ipcRenderer.invoke('staff:employee-create', input),
+    updateEmployee: (input) => ipcRenderer.invoke('staff:employee-update', input),
+    setEmployeeStatus: (input) => ipcRenderer.invoke('staff:employee-status', input),
+    changeSalary: (input) => ipcRenderer.invoke('staff:salary-change', input),
+    getSalaryHistory: (employeeId) => ipcRenderer.invoke('staff:salary-history', employeeId),
+    recordAttendance: (input) => ipcRenderer.invoke('attendance:record', input),
+    listAttendanceByDate: (date) => ipcRenderer.invoke('attendance:list-by-date', date),
+    getMonthlyAttendanceSummary: (year, month) =>
+      ipcRenderer.invoke('attendance:monthly-summary', year, month),
+    listPayrollRuns: () => ipcRenderer.invoke('payroll:runs-list'),
+    generatePayrollDraft: (input) => ipcRenderer.invoke('payroll:draft-generate', input),
+    adjustPayrollDraftLine: (input) => ipcRenderer.invoke('payroll:draft-adjust-line', input),
+    approvePayrollRun: (payrollRunId) => ipcRenderer.invoke('payroll:approve', payrollRunId),
+    reversePayrollRun: (input) => ipcRenderer.invoke('payroll:reverse', input),
+    recordPayment: (input) => ipcRenderer.invoke('staff:payment-record', input),
+    reversePayment: (input) => ipcRenderer.invoke('staff:payment-reverse', input),
+    listPayments: (employeeId) => ipcRenderer.invoke('staff:payments-list', employeeId),
+    getStatement: (employeeId) => ipcRenderer.invoke('staff:statement', employeeId)
   }
 }
 

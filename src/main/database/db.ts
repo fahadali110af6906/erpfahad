@@ -3289,6 +3289,245 @@ const MIGRATIONS: Migration[] = [
         SELECT RAISE(ABORT, 'Non-delegable Owner-only permission cannot be assigned.');
       END;
     `
+  },
+  {
+    version: 16,
+    name: 'phase_29_1_staff_payroll_foundation',
+    sql: `
+      -- 1. Staff & Payroll Settings singleton (monthly divisor fixed at 30; half-day rate starts UNCONFIGURED / NULL)
+      CREATE TABLE IF NOT EXISTS staff_payroll_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        monthly_salary_divisor INTEGER NOT NULL DEFAULT 30 CHECK (monthly_salary_divisor = 30),
+        half_day_deduction_pct REAL NULL CHECK (
+          half_day_deduction_pct IS NULL OR (half_day_deduction_pct >= 0 AND half_day_deduction_pct <= 100)
+        ),
+        updated_by_id TEXT NULL,
+        updated_by_name TEXT NULL,
+        updated_at TEXT NULL
+      );
+      INSERT OR IGNORE INTO staff_payroll_settings (id, monthly_salary_divisor, half_day_deduction_pct)
+      VALUES (1, 30, NULL);
+
+      -- 2. Employees master (independent of users login table; optional unique linked_user_id)
+      CREATE TABLE IF NOT EXISTS employees (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        full_name TEXT NOT NULL,
+        cnic TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        designation TEXT NOT NULL,
+        department TEXT NOT NULL DEFAULT 'shop' CHECK (
+          department IN ('shop', 'warehouse', 'office', 'delivery', 'other')
+        ),
+        joining_date TEXT NOT NULL,
+        leaving_date TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'terminated')),
+        pay_type TEXT NOT NULL DEFAULT 'monthly' CHECK (pay_type IN ('monthly', 'daily', 'weekly')),
+        base_salary_paisa INTEGER NOT NULL CHECK (base_salary_paisa >= 0),
+        linked_user_id TEXT NULL UNIQUE,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (linked_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_employees_status ON employees(status);
+      CREATE INDEX IF NOT EXISTS idx_employees_department ON employees(department);
+      CREATE TRIGGER trg_employees_code_immutable
+      BEFORE UPDATE OF employee_code ON employees
+      WHEN NEW.employee_code != OLD.employee_code
+      BEGIN
+        SELECT RAISE(ABORT, 'employee_code is immutable.');
+      END;
+
+      -- 3. Immutable employee salary history (no overlapping/ambiguous effective date per employee)
+      CREATE TABLE IF NOT EXISTS employee_salary_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_id INTEGER NOT NULL,
+        effective_date TEXT NOT NULL,
+        pay_type TEXT NOT NULL CHECK (pay_type IN ('monthly', 'daily', 'weekly')),
+        base_salary_paisa INTEGER NOT NULL CHECK (base_salary_paisa >= 0),
+        reason TEXT NOT NULL,
+        approved_by_id TEXT NOT NULL,
+        approved_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (employee_id, effective_date),
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_emp_salary_hist_emp_date ON employee_salary_history(employee_id, effective_date);
+      CREATE TRIGGER trg_emp_salary_history_no_update
+      BEFORE UPDATE ON employee_salary_history
+      BEGIN SELECT RAISE(ABORT, 'employee_salary_history is immutable.'); END;
+      CREATE TRIGGER trg_emp_salary_history_no_delete
+      BEFORE DELETE ON employee_salary_history
+      BEGIN SELECT RAISE(ABORT, 'employee_salary_history is immutable.'); END;
+
+      -- 4. Offline daily attendance (strictly Owner-only in service/IPC)
+      CREATE TABLE IF NOT EXISTS employee_attendance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        employee_id INTEGER NOT NULL,
+        attendance_date TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (
+          status IN ('present', 'absent', 'half_day', 'paid_leave', 'unpaid_leave')
+        ),
+        late_minutes INTEGER NOT NULL DEFAULT 0 CHECK (late_minutes >= 0),
+        overtime_minutes INTEGER NOT NULL DEFAULT 0 CHECK (overtime_minutes >= 0),
+        notes TEXT NOT NULL DEFAULT '',
+        recorded_by_id TEXT NOT NULL,
+        recorded_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (employee_id, attendance_date),
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_emp_attendance_date ON employee_attendance(attendance_date);
+
+      -- 5. Immutable two-bucket employee sub-ledger (salary_payable vs advance_receivable)
+      CREATE TABLE IF NOT EXISTS employee_ledger_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        employee_id INTEGER NOT NULL,
+        entry_date TEXT NOT NULL,
+        bucket TEXT NOT NULL CHECK (bucket IN ('salary_payable', 'advance_receivable')),
+        entry_type TEXT NOT NULL CHECK (
+          entry_type IN (
+            'payroll_accrual',
+            'advance_disbursed',
+            'advance_recovery',
+            'bonus',
+            'deduction',
+            'salary_payment',
+            'reversal'
+          )
+        ),
+        direction TEXT NOT NULL CHECK (direction IN ('debit', 'credit')),
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        description TEXT NOT NULL DEFAULT '',
+        source_type TEXT NOT NULL,
+        source_id INTEGER NOT NULL,
+        source_ref TEXT NOT NULL DEFAULT '',
+        reversal_of_entry_id INTEGER NULL UNIQUE,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_of_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_emp_ledger_emp_bucket ON employee_ledger_entries(employee_id, bucket);
+      CREATE INDEX IF NOT EXISTS idx_emp_ledger_source ON employee_ledger_entries(source_type, source_id);
+      CREATE TRIGGER trg_emp_ledger_no_update
+      BEFORE UPDATE ON employee_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'employee_ledger_entries is immutable.'); END;
+      CREATE TRIGGER trg_emp_ledger_no_delete
+      BEFORE DELETE ON employee_ledger_entries
+      BEGIN SELECT RAISE(ABORT, 'employee_ledger_entries is immutable.'); END;
+
+      -- 6. Payroll runs (partial unique index allows replacement ONLY after full reversal)
+      CREATE TABLE IF NOT EXISTS payroll_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        period_year INTEGER NOT NULL CHECK (period_year >= 2020 AND period_year <= 2100),
+        period_month INTEGER NOT NULL CHECK (period_month >= 1 AND period_month <= 12),
+        period_start TEXT NOT NULL,
+        period_end TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'approved', 'reversed')),
+        replaces_run_id INTEGER NULL UNIQUE,
+        half_day_deduction_pct_snapshot REAL NULL,
+        total_gross_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_gross_paisa >= 0),
+        total_overtime_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_overtime_paisa >= 0),
+        total_bonus_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_bonus_paisa >= 0),
+        total_deduction_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_deduction_paisa >= 0),
+        total_advance_recovery_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_advance_recovery_paisa >= 0),
+        total_net_payable_paisa INTEGER NOT NULL DEFAULT 0 CHECK (total_net_payable_paisa >= 0),
+        approved_by_id TEXT NULL,
+        approved_by_name TEXT NULL,
+        approved_at TEXT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        reversal_reason TEXT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (replaces_run_id) REFERENCES payroll_runs(id) ON DELETE RESTRICT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_runs_active_period
+      ON payroll_runs(period_year, period_month)
+      WHERE status IN ('draft', 'approved');
+
+      -- 7. Payroll run lines (immutable snapshot once run is approved)
+      CREATE TABLE IF NOT EXISTS payroll_run_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payroll_run_id INTEGER NOT NULL,
+        employee_id INTEGER NOT NULL,
+        present_days INTEGER NOT NULL DEFAULT 0,
+        half_days INTEGER NOT NULL DEFAULT 0,
+        absent_days INTEGER NOT NULL DEFAULT 0,
+        paid_leave_days INTEGER NOT NULL DEFAULT 0,
+        unpaid_leave_days INTEGER NOT NULL DEFAULT 0,
+        late_minutes INTEGER NOT NULL DEFAULT 0,
+        overtime_minutes INTEGER NOT NULL DEFAULT 0,
+        pay_type TEXT NOT NULL CHECK (pay_type IN ('monthly', 'daily', 'weekly')),
+        base_salary_paisa INTEGER NOT NULL CHECK (base_salary_paisa >= 0),
+        earned_salary_paisa INTEGER NOT NULL CHECK (earned_salary_paisa >= 0),
+        half_day_deduction_paisa INTEGER NOT NULL DEFAULT 0 CHECK (half_day_deduction_paisa >= 0),
+        overtime_paisa INTEGER NOT NULL DEFAULT 0 CHECK (overtime_paisa >= 0),
+        bonus_paisa INTEGER NOT NULL DEFAULT 0 CHECK (bonus_paisa >= 0),
+        deduction_paisa INTEGER NOT NULL DEFAULT 0 CHECK (deduction_paisa >= 0),
+        advance_recovery_paisa INTEGER NOT NULL DEFAULT 0 CHECK (advance_recovery_paisa >= 0),
+        net_payable_paisa INTEGER NOT NULL CHECK (net_payable_paisa >= 0),
+        accrual_ledger_entry_id INTEGER NULL UNIQUE,
+        recovery_salary_ledger_entry_id INTEGER NULL UNIQUE,
+        recovery_advance_ledger_entry_id INTEGER NULL UNIQUE,
+        notes TEXT NOT NULL DEFAULT '',
+        UNIQUE (payroll_run_id, employee_id),
+        FOREIGN KEY (payroll_run_id) REFERENCES payroll_runs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
+        FOREIGN KEY (accrual_ledger_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (recovery_salary_ledger_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (recovery_advance_ledger_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_payroll_lines_emp ON payroll_run_lines(employee_id);
+
+      -- 8. Employee payments (salary & advance payouts linked to existing financial_accounts / financial_ledger_entries)
+      CREATE TABLE IF NOT EXISTS employee_payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payment_no TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        employee_id INTEGER NOT NULL,
+        payroll_run_id INTEGER NULL,
+        payment_kind TEXT NOT NULL CHECK (payment_kind IN ('salary', 'advance')),
+        payment_date TEXT NOT NULL,
+        amount_paisa INTEGER NOT NULL CHECK (amount_paisa > 0),
+        financial_account_id INTEGER NOT NULL,
+        financial_ledger_entry_id INTEGER NULL UNIQUE,
+        employee_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_financial_ledger_entry_id INTEGER NULL UNIQUE,
+        reversal_employee_ledger_entry_id INTEGER NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted', 'reversed')),
+        reference_no TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        reversal_reason TEXT NULL,
+        reversed_by_id TEXT NULL,
+        reversed_by_name TEXT NULL,
+        reversed_at TEXT NULL,
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
+        FOREIGN KEY (payroll_run_id) REFERENCES payroll_runs(id) ON DELETE RESTRICT,
+        FOREIGN KEY (financial_account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (financial_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (employee_ledger_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_financial_ledger_entry_id) REFERENCES financial_ledger_entries(id) ON DELETE RESTRICT,
+        FOREIGN KEY (reversal_employee_ledger_entry_id) REFERENCES employee_ledger_entries(id) ON DELETE RESTRICT
+      );
+      CREATE INDEX IF NOT EXISTS idx_emp_payments_emp ON employee_payments(employee_id);
+      CREATE INDEX IF NOT EXISTS idx_emp_payments_run ON employee_payments(payroll_run_id);
+    `
   }
 ]
 

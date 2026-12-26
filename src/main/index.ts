@@ -224,6 +224,41 @@ import {
   TransitionDeliveryStatusInputSchema
 } from '../shared/delivery'
 import { getErpExecutiveAnalytics } from './database/reportsRepository'
+import {
+  adjustPayrollDraftLine,
+  approvePayrollRun,
+  changeEmployeeSalary,
+  createEmployee,
+  generatePayrollDraft,
+  getEmployeeStatement,
+  getMonthlyAttendanceSummary,
+  getStaffPayrollSettings,
+  listAttendanceByDate,
+  listEmployeePayments,
+  listEmployeeSalaryHistory,
+  listEmployees,
+  listPayrollRuns,
+  recordAttendance,
+  recordEmployeePayment,
+  reverseEmployeePayment,
+  reversePayrollRun,
+  setEmployeeStatus,
+  updateEmployee,
+  updateStaffPayrollSettings
+} from './database/staffPayrollRepository'
+import {
+  AdjustPayrollDraftLineInputSchema,
+  ChangeEmployeeSalaryInputSchema,
+  CreateEmployeeInputSchema,
+  GeneratePayrollDraftInputSchema,
+  RecordAttendanceInputSchema,
+  RecordEmployeePaymentInputSchema,
+  ReverseEmployeePaymentInputSchema,
+  ReversePayrollRunInputSchema,
+  SetEmployeeStatusInputSchema,
+  UpdateEmployeeInputSchema,
+  UpdateStaffPayrollSettingsSchema
+} from '../shared/staffPayroll'
 import { ReportDateRangeSchema } from '../shared/reports'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
@@ -1754,6 +1789,169 @@ function registerIpcHandlers(): void {
         ok: true,
         data: getErpExecutiveAnalytics(getDatabase(), ReportDateRangeSchema.parse(rawRange ?? {}))
       }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 29.1 — Staff & Payroll (STRICTLY Owner-only, non-delegable)
+  ipcMain.handle('staff:settings-get', () => {
+    try {
+      requireOwner('View Staff & Payroll Settings')
+      return { ok: true, data: getStaffPayrollSettings(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:settings-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Staff & Payroll Settings')
+      return { ok: true, data: updateStaffPayrollSettings(getDatabase(), UpdateStaffPayrollSettingsSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employees-list', () => {
+    try {
+      requireOwner('List Employees')
+      return { ok: true, data: listEmployees(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Employee')
+      return { ok: true, data: createEmployee(getDatabase(), CreateEmployeeInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Employee')
+      return { ok: true, data: updateEmployee(getDatabase(), UpdateEmployeeInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-status', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Change Employee Status')
+      return { ok: true, data: setEmployeeStatus(getDatabase(), SetEmployeeStatusInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:salary-change', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Change Employee Salary')
+      return { ok: true, data: changeEmployeeSalary(getDatabase(), ChangeEmployeeSalaryInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:salary-history', (_event, rawEmpId: unknown) => {
+    try {
+      requireOwner('View Employee Salary History')
+      return { ok: true, data: listEmployeeSalaryHistory(getDatabase(), Number(rawEmpId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:record', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Record Employee Attendance')
+      return { ok: true, data: recordAttendance(getDatabase(), RecordAttendanceInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:list-by-date', (_event, rawDate: unknown) => {
+    try {
+      requireOwner('View Employee Attendance')
+      return { ok: true, data: listAttendanceByDate(getDatabase(), String(rawDate ?? '')) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:monthly-summary', (_event, rawYear: unknown, rawMonth: unknown) => {
+    try {
+      requireOwner('View Monthly Attendance Summary')
+      return { ok: true, data: getMonthlyAttendanceSummary(getDatabase(), Number(rawYear), Number(rawMonth)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:runs-list', () => {
+    try {
+      requireOwner('List Payroll Runs')
+      return { ok: true, data: listPayrollRuns(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:draft-generate', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Generate Payroll Draft')
+      return { ok: true, data: generatePayrollDraft(getDatabase(), GeneratePayrollDraftInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:draft-adjust-line', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Adjust Payroll Draft Line')
+      return { ok: true, data: adjustPayrollDraftLine(getDatabase(), AdjustPayrollDraftLineInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:approve', (_event, rawRunId: unknown) => {
+    try {
+      requireOwner('Approve Payroll Run')
+      return { ok: true, data: approvePayrollRun(getDatabase(), Number(rawRunId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Payroll Run')
+      return { ok: true, data: reversePayrollRun(getDatabase(), ReversePayrollRunInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payment-record', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Record Employee Payment')
+      return { ok: true, data: recordEmployeePayment(getDatabase(), RecordEmployeePaymentInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payment-reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Employee Payment')
+      return { ok: true, data: reverseEmployeePayment(getDatabase(), ReverseEmployeePaymentInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payments-list', (_event, rawEmpId?: unknown) => {
+    try {
+      requireOwner('List Employee Payments')
+      const empId = rawEmpId === undefined || rawEmpId === null ? undefined : Number(rawEmpId)
+      return { ok: true, data: listEmployeePayments(getDatabase(), empId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:statement', (_event, rawEmpId: unknown) => {
+    try {
+      requireOwner('View Employee Statement')
+      return { ok: true, data: getEmployeeStatement(getDatabase(), Number(rawEmpId)) }
     } catch (err) {
       return formatError(err)
     }

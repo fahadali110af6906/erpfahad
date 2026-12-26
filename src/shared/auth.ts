@@ -153,7 +153,19 @@ export const OWNER_ONLY_PERMISSION_KEYS = [
   'clearance.approve',
   'clearance.reverse',
   // Phase 18 — Strictly Owner-only, non-delegable
-  'delivery.manage'
+  'delivery.manage',
+  // Phase 29.1 — Staff & Payroll (Strictly Owner-only, non-delegable)
+  'staff.view',
+  'staff.manage',
+  'staff.salary.manage',
+  'attendance.view',
+  'attendance.manage',
+  'payroll.view',
+  'payroll.draft.create',
+  'payroll.approve',
+  'payroll.reverse',
+  'staff.payment.manage',
+  'staff.settings.manage'
 ] as const
 
 export type DelegablePermissionKey = (typeof DELEGABLE_PERMISSION_KEYS)[number]
