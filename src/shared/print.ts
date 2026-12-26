@@ -106,3 +106,118 @@ export function escapePrintHtml(value: string | number | null | undefined): stri
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 }
+
+export const GenericPrintDocumentSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  docRef: z.string().trim().min(1).max(100),
+  docDate: z.string().trim().max(40).optional().default(''),
+  statusLabel: z.string().trim().max(60).optional().default(''),
+  subtitle: z.string().trim().max(240).optional().default(''),
+  metaLines: z.array(z.string().trim().max(240)).max(20).optional().default([]),
+  headers: z.array(z.string().trim().max(80)).min(1).max(20),
+  numericCols: z.array(z.number().int().min(0).max(19)).optional().default([]),
+  rows: z.array(z.array(z.union([z.string(), z.number()]))).max(5000),
+  totals: z
+    .array(z.object({ label: z.string().trim().max(120), value: z.string().trim().max(120), emphasize: z.boolean().optional() }))
+    .max(20)
+    .optional()
+    .default([]),
+  footerNote: z.string().trim().max(300).optional().default(''),
+  orientation: PrintOrientationSchema.optional(),
+  paperSizeOverride: PaperSizeSchema.optional(),
+  filename: z.string().trim().max(120).optional()
+})
+export type GenericPrintDocumentInput = z.input<typeof GenericPrintDocumentSchema>
+
+export function buildErpDocumentHtml(
+  doc: GenericPrintDocumentInput,
+  settings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS,
+  logoDataUri?: string | null
+): string {
+  const effectiveSettings: PrintSettingsDto = doc.paperSizeOverride
+    ? { ...settings, paperSize: doc.paperSizeOverride }
+    : settings
+  const pageCss = buildPrintPageCss(effectiveSettings, doc.orientation)
+  const isThermal =
+    effectiveSettings.paperSize === 'Thermal80mm' || effectiveSettings.paperSize === 'Thermal58mm'
+  const numSet = new Set(doc.numericCols ?? [])
+  const contact = [settings.businessPhone, settings.businessAddress].filter(Boolean).join(' | ')
+  const logoImg =
+    settings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:${isThermal ? '28px' : '40px'};width:auto;object-fit:contain;margin-right:8px;" />`
+      : ''
+  const headerBanner = settings.headerText
+    ? `<div style="background:#f1f5f9;padding:4px 8px;margin-bottom:8px;font-size:${isThermal ? '9px' : '10px'};border-left:3px solid #1e3a5f">${escapePrintHtml(settings.headerText)}</div>`
+    : ''
+  const metaHtml = (doc.metaLines ?? [])
+    .map((m) => `<p style="margin:2px 0;color:#334155">${escapePrintHtml(m)}</p>`)
+    .join('')
+  const thHtml = doc.headers
+    .map((h, i) => `<th${numSet.has(i) ? ' class="num"' : ''}>${escapePrintHtml(h)}</th>`)
+    .join('')
+  const tbodyHtml =
+    doc.rows.length === 0
+      ? `<tr><td colspan="${doc.headers.length}" style="text-align:center;color:#64748b;padding:12px;">No records.</td></tr>`
+      : doc.rows
+          .map(
+            (r) =>
+              `<tr>${r
+                .map((cell, i) => `<td${numSet.has(i) ? ' class="num"' : ''}>${escapePrintHtml(cell)}</td>`)
+                .join('')}</tr>`
+          )
+          .join('')
+  const totalsHtml = (doc.totals ?? [])
+    .map(
+      (t) =>
+        `<p style="margin:2px 0;${t.emphasize ? 'font-size:13px;font-weight:800;' : ''}">${escapePrintHtml(t.label)}: <strong>${escapePrintHtml(t.value)}</strong></p>`
+    )
+    .join('')
+  const footerParts = [doc.footerNote, settings.footerText].filter(Boolean)
+  const footerHtml =
+    footerParts.length > 0
+      ? `<div class="ftr">${footerParts.map((f) => escapePrintHtml(f)).join(' · ')}</div>`
+      : ''
+  const dateDisplay = settings.showDate && doc.docDate ? `<p style="margin:2px 0"><strong>Date:</strong> ${escapePrintHtml(doc.docDate)}</p>` : ''
+  const statusDisplay = doc.statusLabel
+    ? `<span style="display:inline-block;padding:1px 6px;border:1px solid #cbd5e1;border-radius:4px;font-size:9px;font-weight:700">${escapePrintHtml(doc.statusLabel)}</span>`
+    : ''
+
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><title>${escapePrintHtml(doc.title)} ${escapePrintHtml(doc.docRef)}</title>
+<style>
+  ${pageCss}
+  body { font-family:'Segoe UI',Arial,sans-serif; color:#1e293b; font-size:${isThermal ? '9.5px' : '10.5px'}; margin:0; }
+  .hdr { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; border-bottom:2px solid #1e3a5f; padding-bottom:6px; margin-bottom:8px; flex-wrap:${isThermal ? 'wrap' : 'nowrap'}; }
+  .brand { display:flex; align-items:center; }
+  h1 { margin:0; font-size:${isThermal ? '12px' : '16px'}; color:#1e3a5f; }
+  table { width:100%; border-collapse:collapse; margin-top:8px; }
+  th, td { border:1px solid #cbd5e1; padding:${isThermal ? '3px' : '4px 6px'}; }
+  th { background:#1e3a5f; color:#fff; font-size:${isThermal ? '8.5px' : '9.5px'}; text-align:left; }
+  .num { text-align:right; white-space:nowrap; }
+  .totals { margin-top:10px; text-align:right; }
+  .ftr { margin-top:14px; padding-top:6px; border-top:1px solid #cbd5e1; font-size:9px; color:#64748b; text-align:center; }
+</style></head><body>
+  ${headerBanner}
+  <div class="hdr">
+    <div class="brand">
+      ${logoImg}
+      <div>
+        <h1>${escapePrintHtml(settings.businessName)}</h1>
+        <p style="margin:1px 0;font-weight:700">${escapePrintHtml(doc.title)}</p>
+        ${doc.subtitle ? `<p style="margin:1px 0;color:#475569">${escapePrintHtml(doc.subtitle)}</p>` : ''}
+        ${contact && !isThermal ? `<p style="margin:1px 0;font-size:9px;color:#64748b">${escapePrintHtml(contact)}</p>` : ''}
+      </div>
+    </div>
+    <div style="text-align:${isThermal ? 'left' : 'right'}">
+      <p style="margin:2px 0"><strong>Ref:</strong> ${escapePrintHtml(doc.docRef)} ${statusDisplay}</p>
+      ${dateDisplay}
+    </div>
+  </div>
+  ${metaHtml}
+  <table>
+    <thead><tr>${thHtml}</tr></thead>
+    <tbody>${tbodyHtml}</tbody>
+  </table>
+  ${totalsHtml ? `<div class="totals">${totalsHtml}</div>` : ''}
+  ${footerHtml}
+</body></html>`
+}

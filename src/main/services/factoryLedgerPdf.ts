@@ -15,9 +15,14 @@ function esc(value: string | number | null | undefined): string {
 
 export function buildStatementHtml(
   statement: FactoryStatementResult,
-  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS,
+  logoDataUri?: string | null
 ): string {
   const pageCss = buildPrintPageCss(printSettings, 'landscape')
+  const logoImg =
+    printSettings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:40px;width:auto;object-fit:contain;margin-right:10px;" />`
+      : ''
   const periodLabel =
     statement.dateFrom || statement.dateTo
       ? `${esc(statement.dateFrom || 'Beginning')} to ${esc(statement.dateTo || 'Today')}`
@@ -71,10 +76,13 @@ export function buildStatementHtml(
 </head>
 <body>
   <div class="header">
-    <div>
-      <h1>${esc(printSettings.businessName)} — Unified Factory Account Statement</h1>
-      <p><strong>${esc(statement.factory.name)}</strong> (${esc(statement.factory.code)})</p>
-      <p>Contact: ${esc(statement.factory.contactPerson || '—')} | Phone: ${esc(statement.factory.phone)}</p>
+    <div style="display:flex;align-items:center">
+      ${logoImg}
+      <div>
+        <h1>${esc(printSettings.businessName)} — Unified Factory Account Statement</h1>
+        <p><strong>${esc(statement.factory.name)}</strong> (${esc(statement.factory.code)})</p>
+        <p>Contact: ${esc(statement.factory.contactPerson || '—')} | Phone: ${esc(statement.factory.phone)}</p>
+      </div>
     </div>
     <div style="text-align:right">
       <p><strong>Period:</strong> ${periodLabel}</p>
@@ -130,7 +138,9 @@ export function buildStatementHtml(
 
 export async function exportFactoryStatementPdf(
   parentWindow: BrowserWindow | null,
-  statement: FactoryStatementResult
+  statement: FactoryStatementResult,
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
 ): Promise<{ saved: boolean; filePath?: string }> {
   requireOwnerRole('Export Factory Ledger PDF')
   const safeCode = statement.factory.code.replace(/[^a-zA-Z0-9_-]/g, '')
@@ -152,7 +162,7 @@ export async function exportFactoryStatementPdf(
     return { saved: false }
   }
 
-  const html = buildStatementHtml(statement)
+  const html = buildStatementHtml(statement, printSettings, logoDataUri)
   const pdfWin = new BrowserWindow({
     show: false,
     webPreferences: {
@@ -177,9 +187,13 @@ export async function exportFactoryStatementPdf(
   }
 }
 
-export async function printFactoryStatement(statement: FactoryStatementResult): Promise<void> {
+export async function printFactoryStatement(
+  statement: FactoryStatementResult,
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
+): Promise<void> {
   requireOwnerRole('Print Factory Ledger Statement')
-  const html = buildStatementHtml(statement)
+  const html = buildStatementHtml(statement, printSettings, logoDataUri)
   const printWin = new BrowserWindow({
     show: true,
     width: 1024,

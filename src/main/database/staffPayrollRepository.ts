@@ -1,10 +1,14 @@
 import type Database from 'better-sqlite3'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { dirname, join } from 'path'
 import { pkrInputToPaisaAllowZero, realPkrToPaisaStrict } from '../../shared/factoryLedger'
 import {
   AdjustPayrollDraftLineInputSchema,
   ChangeEmployeeSalaryInputSchema,
   CreateEmployeeInputSchema,
+  DEFAULT_PAYROLL_POLICY,
   GeneratePayrollDraftInputSchema,
+  PayrollPolicySchema,
   RecordAttendanceInputSchema,
   RecordEmployeePaymentInputSchema,
   ReverseEmployeePaymentInputSchema,
@@ -26,6 +30,8 @@ import {
   type GeneratePayrollDraftInput,
   type MonthlyAttendanceSummary,
   type PayType,
+  type PayrollPolicyDto,
+  type PayrollPolicyInput,
   type PayrollRunLineRecord,
   type PayrollRunRecord,
   type RecordAttendanceInput,
@@ -216,6 +222,70 @@ export function updateStaffPayrollSettings(
   })
 
   return getStaffPayrollSettings(db)
+}
+
+const PAYROLL_POLICY_FILENAME = 'payroll-policy.json'
+
+function getPayrollPolicyPath(dataDir: string): string {
+  return join(dataDir, PAYROLL_POLICY_FILENAME)
+}
+
+export function getPayrollPolicy(dataDir: string): PayrollPolicyDto {
+  requireOwnerRole('View Payroll Policy')
+  const path = getPayrollPolicyPath(dataDir)
+  if (!existsSync(path)) return { ...DEFAULT_PAYROLL_POLICY }
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+    const parsed = PayrollPolicySchema.safeParse(raw)
+    if (!parsed.success) return { ...DEFAULT_PAYROLL_POLICY }
+    return {
+      ...parsed.data,
+      updatedByName: typeof raw.updatedByName === 'string' ? raw.updatedByName : null,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null
+    }
+  } catch {
+    return { ...DEFAULT_PAYROLL_POLICY }
+  }
+}
+
+export function savePayrollPolicy(
+  dataDir: string,
+  db: Database.Database,
+  rawInput: PayrollPolicyInput
+): PayrollPolicyDto {
+  const actor = requireOwnerRole('Update Payroll Policy')
+  const parsed = PayrollPolicySchema.parse(rawInput)
+  const now = new Date().toISOString()
+  const dto: PayrollPolicyDto = {
+    ...parsed,
+    updatedByName: actor.userName,
+    updatedAt: now
+  }
+  const target = getPayrollPolicyPath(dataDir)
+  const dir = dirname(target)
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  const tmp = `${target}.tmp-${Date.now()}`
+  writeFileSync(tmp, JSON.stringify(dto, null, 2), 'utf-8')
+  renameSync(tmp, target)
+
+  appendAuditEvent(db, {
+    actorUserId: actor.userId,
+    actorUsername: actor.userName,
+    actorRole: actor.userRole,
+    eventType: 'staff.policy.updated',
+    targetType: 'payroll_policy',
+    targetId: 'global',
+    outcome: 'success',
+    details: {
+      weeklyOffDay: dto.weeklyOffDay,
+      weeklyOffPaid: dto.weeklyOffPaid,
+      incompleteWeekPolicy: dto.incompleteWeekPolicy,
+      standardWorkHoursPerDay: dto.standardWorkHoursPerDay,
+      overtimeMultiplier: dto.overtimeMultiplier
+    }
+  })
+
+  return dto
 }
 
 // =========================================================
@@ -936,7 +1006,8 @@ export function listPayrollRuns(db: Database.Database): PayrollRunRecord[] {
 
 export function generatePayrollDraft(
   db: Database.Database,
-  rawInput: GeneratePayrollDraftInput
+  rawInput: GeneratePayrollDraftInput,
+  payrollPolicy?: PayrollPolicyDto
 ): PayrollRunRecord {
   const actor = requireOwnerRole('Generate Payroll Draft')
   const input = GeneratePayrollDraftInputSchema.parse(rawInput)
@@ -1018,7 +1089,7 @@ export function generatePayrollDraft(
          pay_type, base_salary_paisa, earned_salary_paisa, half_day_deduction_paisa,
          overtime_paisa, bonus_paisa, deduction_paisa, advance_recovery_paisa,
          net_payable_paisa, notes
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, '')`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, '')`
     )
 
     for (const emp of employees) {
@@ -1056,7 +1127,22 @@ export function generatePayrollDraft(
           ? Math.round(halfDays * dailyRate * (halfDayPct / 100))
           : 0
 
-      const netPayablePaisa = Math.max(0, earnedSalaryPaisa - halfDayDeductionPaisa)
+      // Auto-calculate integer-paisa overtime only when BOTH policy parameters are configured
+      const overtimePaisa =
+        overtimeMinutes > 0 &&
+        payrollPolicy &&
+        payrollPolicy.standardWorkHoursPerDay !== null &&
+        payrollPolicy.standardWorkHoursPerDay > 0 &&
+        payrollPolicy.overtimeMultiplier !== null &&
+        payrollPolicy.overtimeMultiplier > 0
+          ? Math.round(
+              (overtimeMinutes / 60) *
+                (dailyRate / payrollPolicy.standardWorkHoursPerDay) *
+                payrollPolicy.overtimeMultiplier
+            )
+          : 0
+
+      const netPayablePaisa = Math.max(0, earnedSalaryPaisa - halfDayDeductionPaisa + overtimePaisa)
       insLine.run(
         runId,
         emp.id,
@@ -1071,6 +1157,7 @@ export function generatePayrollDraft(
         sal.baseSalaryPaisa,
         earnedSalaryPaisa,
         halfDayDeductionPaisa,
+        overtimePaisa,
         netPayablePaisa
       )
     }

@@ -599,6 +599,8 @@ import type {
   EmployeeStatementResult,
   GeneratePayrollDraftInput,
   MonthlyAttendanceSummary,
+  PayrollPolicyDto,
+  PayrollPolicyInput,
   PayrollRunRecord,
   RecordAttendanceInput,
   RecordEmployeePaymentInput,
@@ -618,6 +620,8 @@ export interface ReportsBridgeApi {
 export interface StaffPayrollBridgeApi {
   getSettings: () => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
   updateSettings: (input: UpdateStaffPayrollSettingsInput) => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
+  getPolicy: () => Promise<CatalogApiResult<PayrollPolicyDto>>
+  updatePolicy: (input: PayrollPolicyInput) => Promise<CatalogApiResult<PayrollPolicyDto>>
   listEmployees: () => Promise<CatalogApiResult<EmployeeRecord[]>>
   createEmployee: (input: CreateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
   updateEmployee: (input: UpdateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
@@ -639,7 +643,7 @@ export interface StaffPayrollBridgeApi {
   getStatement: (employeeId: number) => Promise<CatalogApiResult<EmployeeStatementResult>>
 }
 
-import type { PrinterInfoDto, PrintSettingsDto, PrintSettingsInput } from '../shared/print'
+import type { GenericPrintDocumentInput, PrinterInfoDto, PrintSettingsDto, PrintSettingsInput } from '../shared/print'
 
 export interface PrintBridgeApi {
   getSettings: () => Promise<CatalogApiResult<PrintSettingsDto>>
@@ -648,6 +652,8 @@ export interface PrintBridgeApi {
   listPrinters: () => Promise<CatalogApiResult<PrinterInfoDto[]>>
   getPreviewHtml: (override?: PrintSettingsInput) => Promise<CatalogApiResult<string>>
   printTestPage: (silent?: boolean) => Promise<CatalogApiResult<{ printed: boolean; cancelled: boolean; error?: string }>>
+  exportDocumentPdf: (doc: GenericPrintDocumentInput) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
+  printDocument: (doc: GenericPrintDocumentInput, silent?: boolean) => Promise<CatalogApiResult<{ printed: boolean; cancelled: boolean; error?: string }>>
 }
 
 export interface AfErpApi {

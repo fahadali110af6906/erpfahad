@@ -37,6 +37,33 @@ export const UpdateStaffPayrollSettingsSchema = z.object({
 })
 export type UpdateStaffPayrollSettingsInput = z.infer<typeof UpdateStaffPayrollSettingsSchema>
 
+export const IncompleteWeekPolicySchema = z.enum(['daily_prorated', 'full_week'])
+export type IncompleteWeekPolicy = z.infer<typeof IncompleteWeekPolicySchema>
+
+export const PayrollPolicySchema = z.object({
+  weeklyOffDay: z.number().int().min(0).max(6).default(0),
+  weeklyOffPaid: z.boolean().default(false),
+  incompleteWeekPolicy: IncompleteWeekPolicySchema.default('daily_prorated'),
+  standardWorkHoursPerDay: z.number().finite().min(1).max(24).nullable().default(null),
+  overtimeMultiplier: z.number().finite().min(0.5).max(5).nullable().default(null)
+})
+export type PayrollPolicyInput = z.infer<typeof PayrollPolicySchema>
+
+export interface PayrollPolicyDto extends PayrollPolicyInput {
+  updatedByName: string | null
+  updatedAt: string | null
+}
+
+export const DEFAULT_PAYROLL_POLICY: PayrollPolicyDto = {
+  weeklyOffDay: 0,
+  weeklyOffPaid: false,
+  incompleteWeekPolicy: 'daily_prorated',
+  standardWorkHoursPerDay: null,
+  overtimeMultiplier: null,
+  updatedByName: null,
+  updatedAt: null
+}
+
 export const CreateEmployeeInputSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   cnic: z.string().trim().max(30).optional().default(''),

@@ -12,11 +12,13 @@ import type {
   EmployeeStatementResult,
   EmployeeStatus,
   MonthlyAttendanceSummary,
+  PayrollPolicyDto,
   PayrollRunLineRecord,
   PayrollRunRecord,
   PayType,
   StaffPayrollSettingsDto
 } from '../../../../shared/staffPayroll'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
 import { useAuthStore } from '../../stores/authStore'
 
 type StaffTab = 'employees' | 'attendance' | 'payroll' | 'payments' | 'statements'
@@ -50,6 +52,14 @@ const payAdvTo = ref('')
 
 // Settings form
 const halfDayPctInput = ref<string>('')
+const payrollPolicy = ref<PayrollPolicyDto | null>(null)
+const policyForm = ref({
+  weeklyOffDay: 0,
+  weeklyOffPaid: false,
+  incompleteWeekPolicy: 'daily_prorated' as 'daily_prorated' | 'full_week',
+  standardWorkHoursPerDay: '' as string,
+  overtimeMultiplier: '' as string
+})
 
 // Employee modal
 const empModalOpen = ref(false)
@@ -178,8 +188,9 @@ async function loadAll(): Promise<void> {
   if (!window.afErp || !authStore.isOwner) return
   loading.value = true
   try {
-    const [sRes, eRes, aRes, rRes, pRes, attRes, sumRes] = await Promise.all([
+    const [sRes, polRes, eRes, aRes, rRes, pRes, attRes, sumRes] = await Promise.all([
       window.afErp.staffPayroll.getSettings(),
+      window.afErp.staffPayroll.getPolicy(),
       window.afErp.staffPayroll.listEmployees(),
       window.afErp.cashBank.listAccounts(),
       window.afErp.staffPayroll.listPayrollRuns(),
@@ -190,6 +201,18 @@ async function loadAll(): Promise<void> {
     if (sRes?.ok && sRes.data) {
       settings.value = sRes.data
       halfDayPctInput.value = sRes.data.halfDayDeductionPct === null ? '' : String(sRes.data.halfDayDeductionPct)
+    }
+    if (polRes?.ok && polRes.data) {
+      payrollPolicy.value = polRes.data
+      policyForm.value = {
+        weeklyOffDay: polRes.data.weeklyOffDay,
+        weeklyOffPaid: polRes.data.weeklyOffPaid,
+        incompleteWeekPolicy: polRes.data.incompleteWeekPolicy,
+        standardWorkHoursPerDay:
+          polRes.data.standardWorkHoursPerDay === null ? '' : String(polRes.data.standardWorkHoursPerDay),
+        overtimeMultiplier:
+          polRes.data.overtimeMultiplier === null ? '' : String(polRes.data.overtimeMultiplier)
+      }
     }
     if (eRes?.ok && eRes.data) {
       employees.value = eRes.data
@@ -237,6 +260,173 @@ async function saveHalfDaySetting(): Promise<void> {
     }
   } finally {
     busy.value = false
+  }
+}
+
+async function savePolicySetting(): Promise<void> {
+  busy.value = true
+  notice.value = null
+  try {
+    const hrsRaw = policyForm.value.standardWorkHoursPerDay.trim()
+    const multRaw = policyForm.value.overtimeMultiplier.trim()
+    const res = await window.afErp?.staffPayroll.updatePolicy({
+      weeklyOffDay: policyForm.value.weeklyOffDay,
+      weeklyOffPaid: policyForm.value.weeklyOffPaid,
+      incompleteWeekPolicy: policyForm.value.incompleteWeekPolicy,
+      standardWorkHoursPerDay: hrsRaw === '' ? null : Number(hrsRaw),
+      overtimeMultiplier: multRaw === '' ? null : Number(multRaw)
+    })
+    if (!res?.ok || !res.data) {
+      notice.value = { type: 'error', text: res?.error || 'Could not update payroll policy.' }
+      return
+    }
+    payrollPolicy.value = res.data
+    notice.value = { type: 'success', text: 'Weekly & overtime payroll policy saved.' }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runDocPdf(doc: GenericPrintDocumentInput): Promise<void> {
+  busy.value = true
+  notice.value = null
+  try {
+    const res = await window.afErp?.print.exportDocumentPdf(doc)
+    if (!res?.ok) {
+      notice.value = { type: 'error', text: res?.error || 'PDF export failed.' }
+      return
+    }
+    if (res.data?.saved) {
+      notice.value = { type: 'success', text: `PDF saved: ${res.data.filePath}` }
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runDocPrint(doc: GenericPrintDocumentInput): Promise<void> {
+  busy.value = true
+  notice.value = null
+  try {
+    const res = await window.afErp?.print.printDocument(doc, false)
+    if (!res?.ok && !res?.data?.cancelled) {
+      notice.value = { type: 'error', text: res?.error || 'Print failed.' }
+    }
+  } finally {
+    busy.value = false
+  }
+}
+
+function buildAttendanceReportDoc(): GenericPrintDocumentInput {
+  return {
+    title: 'Monthly Attendance Summary',
+    docRef: `ATT-${attYear.value}-${String(attMonth.value).padStart(2, '0')}`,
+    docDate: new Date().toISOString().slice(0, 10),
+    subtitle: `Period: ${attYear.value}-${String(attMonth.value).padStart(2, '0')}`,
+    headers: ['Employee', 'Present', 'Half-Day', 'Absent', 'Paid Leave', 'Unpaid Leave', 'Late (m)', 'OT (m)'],
+    numericCols: [1, 2, 3, 4, 5, 6, 7],
+    rows: filteredMonthlySummary.value.map((s) => [
+      `${s.employeeCode} — ${s.fullName}`,
+      s.presentDays,
+      s.halfDays,
+      s.absentDays,
+      s.paidLeaveDays,
+      s.unpaidLeaveDays,
+      s.lateMinutes,
+      s.overtimeMinutes
+    ]),
+    orientation: 'landscape',
+    filename: `Attendance-Summary-${attYear.value}-${String(attMonth.value).padStart(2, '0')}`
+  }
+}
+
+function buildPayrollSummaryDoc(): GenericPrintDocumentInput | null {
+  if (!activeRun.value) return null
+  const r = activeRun.value
+  return {
+    title: 'Payroll Run Summary',
+    docRef: r.runNo,
+    docDate: r.approvedAt ? r.approvedAt.slice(0, 10) : r.createdAt.slice(0, 10),
+    statusLabel: r.status.toUpperCase(),
+    subtitle: `Period: ${r.periodYear}-${String(r.periodMonth).padStart(2, '0')} · Fixed 30-day monthly divisor`,
+    headers: ['Employee', 'Pay Type', 'P/H/A', 'Earned', 'Half Ded.', 'OT+Bonus', 'Ded.', 'Adv. Recv.', 'Net Payable'],
+    numericCols: [3, 4, 5, 6, 7, 8],
+    rows: r.lines.map((l) => [
+      `${l.employeeCode} — ${l.fullName}`,
+      l.payType,
+      `${l.presentDays}/${l.halfDays}/${l.absentDays}`,
+      formatPaisaAsPkr(l.earnedSalaryPaisa),
+      formatPaisaAsPkr(l.halfDayDeductionPaisa),
+      formatPaisaAsPkr(l.overtimePaisa + l.bonusPaisa),
+      formatPaisaAsPkr(l.deductionPaisa),
+      formatPaisaAsPkr(l.advanceRecoveryPaisa),
+      formatPaisaAsPkr(l.netPayablePaisa)
+    ]),
+    totals: [
+      { label: 'Total Gross Earned', value: formatPaisaAsPkr(r.totalGrossPaisa) },
+      { label: 'Total Overtime', value: formatPaisaAsPkr(r.totalOvertimePaisa) },
+      { label: 'Total Bonus', value: formatPaisaAsPkr(r.totalBonusPaisa) },
+      { label: 'Total Deductions', value: formatPaisaAsPkr(r.totalDeductionPaisa) },
+      { label: 'Total Advance Recovery', value: formatPaisaAsPkr(r.totalAdvanceRecoveryPaisa) },
+      { label: 'Net Payable Total', value: formatPaisaAsPkr(r.totalNetPayablePaisa), emphasize: true }
+    ],
+    orientation: 'landscape',
+    filename: `Payroll-${r.runNo}`
+  }
+}
+
+function buildPaymentReceiptDoc(p: EmployeePaymentRecord): GenericPrintDocumentInput {
+  return {
+    title: p.paymentKind === 'salary' ? 'Salary Payment Receipt' : 'Employee Advance Receipt',
+    docRef: p.paymentNo,
+    docDate: p.paymentDate,
+    statusLabel: p.status.toUpperCase(),
+    metaLines: [
+      `Employee: ${p.employeeCode} — ${p.fullName}`,
+      `Account: ${acctName(p.financialAccountId)}`,
+      p.referenceNo ? `Reference: ${p.referenceNo}` : '',
+      p.notes ? `Notes: ${p.notes}` : ''
+    ].filter(Boolean),
+    headers: ['Description', 'Payment Type', 'Amount'],
+    numericCols: [2],
+    rows: [
+      [
+        p.paymentKind === 'salary' ? 'Salary disbursement' : 'Employee advance disbursement',
+        p.paymentKind.toUpperCase(),
+        formatPaisaAsPkr(p.amountPaisa)
+      ]
+    ],
+    totals: [{ label: 'Total Paid', value: formatPaisaAsPkr(p.amountPaisa), emphasize: true }],
+    footerNote: 'Employee signature: ___________________   Owner signature: ___________________',
+    filename: `Receipt-${p.paymentNo}`
+  }
+}
+
+function buildEmployeeStatementDoc(): GenericPrintDocumentInput | null {
+  if (!statement.value) return null
+  const s = statement.value
+  return {
+    title: 'Employee Account Statement',
+    docRef: s.employee.employeeCode,
+    docDate: new Date().toISOString().slice(0, 10),
+    subtitle: `${s.employee.fullName} · ${s.employee.designation} (${s.employee.department})`,
+    headers: ['Date', 'Bucket', 'Type', 'Dir', 'Amount', 'Ref', 'Description'],
+    numericCols: [4],
+    rows: s.entries.map((en) => [
+      en.entryDate,
+      en.bucket,
+      en.entryType,
+      en.direction,
+      formatPaisaAsPkr(en.amountPaisa),
+      en.sourceRef,
+      en.description
+    ]),
+    totals: [
+      { label: 'Salary Payable (Owed to Employee)', value: formatPaisaAsPkr(s.salaryPayableBalancePaisa), emphasize: true },
+      { label: 'Advance Receivable (Owed by Employee)', value: formatPaisaAsPkr(s.advanceReceivableBalancePaisa) }
+    ],
+    orientation: 'landscape',
+    filename: `Employee-Statement-${s.employee.employeeCode}`
   }
 }
 
@@ -925,6 +1115,8 @@ onMounted(loadAll)
         <select v-model.number="attMonth" class="sp-select" @change="refreshAttendance"><option v-for="m in 12" :key="m" :value="m">Month {{ m }}</option></select>
         <select v-model.number="attEmpFilter" class="sp-select"><option :value="0">All Employees</option><option v-for="e in employees" :key="e.id" :value="e.id">{{ e.employeeCode }} — {{ e.fullName }}</option></select>
         <button type="button" class="sp-btn" @click="exportAttendanceCsv">Export Attendance CSV</button>
+        <button type="button" class="sp-btn" :disabled="busy" @click="runDocPdf(buildAttendanceReportDoc())">Export PDF</button>
+        <button type="button" class="sp-btn" :disabled="busy" @click="runDocPrint(buildAttendanceReportDoc())">Print</button>
       </div>
       <div class="sp-table-wrap">
         <table class="sp-table">
@@ -952,6 +1144,34 @@ onMounted(loadAll)
         <div style="display:flex;gap:6px;align-items:center">
           <input v-model="halfDayPctInput" type="number" min="0" max="100" step="0.5" placeholder="e.g. 50" class="sp-input" style="width:90px" />
           <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="saveHalfDaySetting">Save Rate</button>
+        </div>
+      </div>
+
+      <div class="sp-alert sp-ok" style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="font-size:12px">
+          <strong>Weekly &amp; Overtime Policy:</strong>
+          Auto-OT is {{ policyForm.standardWorkHoursPerDay && policyForm.overtimeMultiplier ? `${policyForm.standardWorkHoursPerDay}h/day × ${policyForm.overtimeMultiplier}x` : 'Manual (unconfigured)' }}
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <select v-model.number="policyForm.weeklyOffDay" class="sp-select" style="height:28px;font-size:11px" title="Weekly off day">
+            <option :value="0">Off: Sun</option>
+            <option :value="1">Off: Mon</option>
+            <option :value="2">Off: Tue</option>
+            <option :value="3">Off: Wed</option>
+            <option :value="4">Off: Thu</option>
+            <option :value="5">Off: Fri</option>
+            <option :value="6">Off: Sat</option>
+          </select>
+          <label style="font-size:11px;display:flex;align-items:center;gap:4px">
+            <input v-model="policyForm.weeklyOffPaid" type="checkbox" /> Paid Off
+          </label>
+          <select v-model="policyForm.incompleteWeekPolicy" class="sp-select" style="height:28px;font-size:11px">
+            <option value="daily_prorated">Incomplete Week: Daily Prorated</option>
+            <option value="full_week">Incomplete Week: Full Week</option>
+          </select>
+          <input v-model="policyForm.standardWorkHoursPerDay" type="number" min="1" max="24" step="0.5" placeholder="Hrs/day" class="sp-input" style="width:74px;height:28px" title="Standard work hours per day" />
+          <input v-model="policyForm.overtimeMultiplier" type="number" min="0.5" max="5" step="0.1" placeholder="OT x" class="sp-input" style="width:68px;height:28px" title="Overtime multiplier (e.g. 1.5)" />
+          <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="savePolicySetting">Save Policy</button>
         </div>
       </div>
 
@@ -991,7 +1211,11 @@ onMounted(loadAll)
       <div v-if="activeRun" class="sp-table-wrap" style="margin-top:8px">
         <div style="padding:8px 10px;background:#f8fafc;border-bottom:1px solid #dde3ea;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <span><strong>{{ activeRun.runNo }}</strong> ({{ activeRun.status.toUpperCase() }}) — {{ activeRun.lines.length }} employee(s)</span>
-          <button type="button" class="sp-btn sp-btn-sm" @click="exportPayrollSummaryCsv">Export Payroll CSV</button>
+          <div class="sp-actions">
+            <button type="button" class="sp-btn sp-btn-sm" @click="exportPayrollSummaryCsv">Export Payroll CSV</button>
+            <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="() => { const d = buildPayrollSummaryDoc(); if (d) runDocPdf(d) }">Export PDF</button>
+            <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="() => { const d = buildPayrollSummaryDoc(); if (d) runDocPrint(d) }">Print</button>
+          </div>
         </div>
         <table class="sp-table">
           <thead><tr><th>Employee</th><th>Rate Snapshot</th><th>P/H/A</th><th class="num">Earned</th><th class="num">Half Ded.</th><th class="num">OT+Bonus</th><th class="num">Ded.</th><th class="num">Adv. Recv.</th><th class="num">Net</th><th></th></tr></thead>
@@ -1052,7 +1276,13 @@ onMounted(loadAll)
               <td class="mono">{{ p.referenceNo || '—' }}</td>
               <td class="num fw">{{ formatPaisaAsPkr(p.amountPaisa) }}</td>
               <td><span class="sp-badge" :class="`st-${p.status}`">{{ p.status }}</span></td>
-              <td><button v-if="p.status === 'posted'" type="button" class="sp-btn sp-btn-sm sp-btn-danger" @click="reversePayTarget = p; reversePayReason = ''">Reverse</button></td>
+              <td>
+                <div class="sp-actions">
+                  <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="runDocPdf(buildPaymentReceiptDoc(p))">PDF</button>
+                  <button type="button" class="sp-btn sp-btn-sm" :disabled="busy" @click="runDocPrint(buildPaymentReceiptDoc(p))">Print</button>
+                  <button v-if="p.status === 'posted'" type="button" class="sp-btn sp-btn-sm sp-btn-danger" @click="reversePayTarget = p; reversePayReason = ''">Reverse</button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -1065,6 +1295,8 @@ onMounted(loadAll)
         <select v-model.number="stmtEmpId" class="sp-select" style="min-width:260px" @change="loadStatement"><option v-for="e in employees" :key="e.id" :value="e.id">{{ e.employeeCode }} — {{ e.fullName }}</option></select>
         <button type="button" class="sp-btn" @click="loadStatement">Load Statement</button>
         <button type="button" class="sp-btn" :disabled="!statement" @click="exportStatementCsv">Export Statement CSV</button>
+        <button type="button" class="sp-btn" :disabled="!statement || busy" @click="() => { const d = buildEmployeeStatementDoc(); if (d) runDocPdf(d) }">Export PDF</button>
+        <button type="button" class="sp-btn" :disabled="!statement || busy" @click="() => { const d = buildEmployeeStatementDoc(); if (d) runDocPrint(d) }">Print</button>
       </div>
 
       <div v-if="statement" class="sp-kpis">

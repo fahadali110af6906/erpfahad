@@ -272,6 +272,8 @@ const api: AfErpApi = {
   staffPayroll: {
     getSettings: () => ipcRenderer.invoke('staff:settings-get'),
     updateSettings: (input) => ipcRenderer.invoke('staff:settings-update', input),
+    getPolicy: () => ipcRenderer.invoke('staff:policy-get'),
+    updatePolicy: (input) => ipcRenderer.invoke('staff:policy-update', input),
     listEmployees: () => ipcRenderer.invoke('staff:employees-list'),
     createEmployee: (input) => ipcRenderer.invoke('staff:employee-create', input),
     updateEmployee: (input) => ipcRenderer.invoke('staff:employee-update', input),
@@ -299,7 +301,9 @@ const api: AfErpApi = {
     resetSettings: () => ipcRenderer.invoke('print:reset-settings'),
     listPrinters: () => ipcRenderer.invoke('print:list-printers'),
     getPreviewHtml: (override) => ipcRenderer.invoke('print:preview-html', override),
-    printTestPage: (silent) => ipcRenderer.invoke('print:test-print', silent)
+    printTestPage: (silent) => ipcRenderer.invoke('print:test-print', silent),
+    exportDocumentPdf: (doc) => ipcRenderer.invoke('print:document-pdf', doc),
+    printDocument: (doc, silent) => ipcRenderer.invoke('print:document-print', doc, silent)
   }
 }
 

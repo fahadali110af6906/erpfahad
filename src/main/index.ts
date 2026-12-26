@@ -225,13 +225,15 @@ import {
 } from '../shared/delivery'
 import {
   buildSamplePreviewHtml,
+  exportGenericDocumentPdf,
   getPrintSettings,
   listSystemPrinters,
+  loadBrandLogoDataUri,
   printHtmlDocument,
   resetPrintSettings,
   savePrintSettings
 } from './services/printService'
-import { PrintSettingsInputSchema } from '../shared/print'
+import { buildErpDocumentHtml, GenericPrintDocumentSchema, PrintSettingsInputSchema } from '../shared/print'
 import { getErpExecutiveAnalytics } from './database/reportsRepository'
 import {
   adjustPayrollDraftLine,
@@ -241,6 +243,7 @@ import {
   generatePayrollDraft,
   getEmployeeStatement,
   getMonthlyAttendanceSummary,
+  getPayrollPolicy,
   getStaffPayrollSettings,
   listAttendanceByDate,
   listEmployeePayments,
@@ -251,6 +254,7 @@ import {
   recordEmployeePayment,
   reverseEmployeePayment,
   reversePayrollRun,
+  savePayrollPolicy,
   setEmployeeStatus,
   updateAttendance,
   updateEmployee,
@@ -261,6 +265,7 @@ import {
   ChangeEmployeeSalaryInputSchema,
   CreateEmployeeInputSchema,
   GeneratePayrollDraftInputSchema,
+  PayrollPolicySchema,
   RecordAttendanceInputSchema,
   RecordEmployeePaymentInputSchema,
   ReverseEmployeePaymentInputSchema,
@@ -953,7 +958,9 @@ function registerIpcHandlers(): void {
       requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
       const filter = CustomerLedgerFilterSchema.parse(rawFilter ?? {})
       const stmt = getCustomerStatement(getDatabase(), filter)
-      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt, getPrintSettings(dataDirectory)) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -1052,7 +1059,9 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
       const inv = getSalesInvoiceById(getDatabase(), Number(rawId))
-      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv, getPrintSettings(dataDirectory)) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -1848,7 +1857,8 @@ function registerIpcHandlers(): void {
       const settings = rawOverride
         ? { ...base, ...PrintSettingsInputSchema.parse(rawOverride) }
         : base
-      return { ok: true, data: buildSamplePreviewHtml(settings) }
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: buildSamplePreviewHtml(settings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -1857,7 +1867,31 @@ function registerIpcHandlers(): void {
     try {
       requireOwner('Print Test Page')
       const settings = getPrintSettings(dataDirectory)
-      const html = buildSamplePreviewHtml(settings)
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      const html = buildSamplePreviewHtml(settings, logoUri)
+      const result = await printHtmlDocument(html, settings, { silent: Boolean(rawSilent) })
+      return { ok: result.printed, data: result, error: result.error }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:document-pdf', async (_event, rawDoc: unknown) => {
+    try {
+      requireAuthenticated('Export Document PDF')
+      const doc = GenericPrintDocumentSchema.parse(rawDoc ?? {})
+      const settings = getPrintSettings(dataDirectory)
+      return { ok: true, data: await exportGenericDocumentPdf(mainWindow, doc, settings, dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:document-print', async (_event, rawDoc: unknown, rawSilent?: unknown) => {
+    try {
+      requireAuthenticated('Print Document')
+      const doc = GenericPrintDocumentSchema.parse(rawDoc ?? {})
+      const settings = getPrintSettings(dataDirectory)
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      const html = buildErpDocumentHtml(doc, settings, logoUri)
       const result = await printHtmlDocument(html, settings, { silent: Boolean(rawSilent) })
       return { ok: result.printed, data: result, error: result.error }
     } catch (err) {
@@ -1878,6 +1912,22 @@ function registerIpcHandlers(): void {
     try {
       requireOwner('Update Staff & Payroll Settings')
       return { ok: true, data: updateStaffPayrollSettings(getDatabase(), UpdateStaffPayrollSettingsSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:policy-get', () => {
+    try {
+      requireOwner('View Payroll Policy')
+      return { ok: true, data: getPayrollPolicy(dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:policy-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Payroll Policy')
+      return { ok: true, data: savePayrollPolicy(dataDirectory, getDatabase(), PayrollPolicySchema.parse(rawInput ?? {})) }
     } catch (err) {
       return formatError(err)
     }
@@ -1973,7 +2023,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('payroll:draft-generate', (_event, rawInput: unknown) => {
     try {
       requireOwner('Generate Payroll Draft')
-      return { ok: true, data: generatePayrollDraft(getDatabase(), GeneratePayrollDraftInputSchema.parse(rawInput ?? {})) }
+      const policy = getPayrollPolicy(dataDirectory)
+      return {
+        ok: true,
+        data: generatePayrollDraft(getDatabase(), GeneratePayrollDraftInputSchema.parse(rawInput ?? {}), policy)
+      }
     } catch (err) {
       return formatError(err)
     }
@@ -2655,7 +2709,9 @@ function registerIpcHandlers(): void {
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
       )
-      return { ok: true, data: await exportFactoryStatementPdf(mainWindow, statement) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportFactoryStatementPdf(mainWindow, statement, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -2668,7 +2724,9 @@ function registerIpcHandlers(): void {
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
       )
-      await printFactoryStatement(statement)
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      await printFactoryStatement(statement, printSettings, logoUri)
       return { ok: true, data: true }
     } catch (err) {
       return formatError(err)

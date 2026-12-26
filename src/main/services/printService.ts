@@ -1,12 +1,14 @@
-import { BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { BrowserWindow, dialog } from 'electron'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { dirname, join, resolve } from 'path'
 import type Database from 'better-sqlite3'
 import {
+  buildErpDocumentHtml,
   buildPrintPageCss,
   DEFAULT_PRINT_SETTINGS,
   escapePrintHtml,
   PrintSettingsInputSchema,
+  type GenericPrintDocumentInput,
   type PrinterInfoDto,
   type PrintSettingsDto,
   type PrintSettingsInput
@@ -15,6 +17,67 @@ import { appendAuditEvent } from '../database/auditRepository'
 import { requireOwnerRole } from './authSession'
 
 const PRINT_SETTINGS_FILENAME = 'print-settings.json'
+const MAX_LOGO_BYTES = 512 * 1024
+
+export function loadBrandLogoDataUri(dataDir?: string): string | null {
+  const candidates: string[] = []
+  if (dataDir) {
+    candidates.push(join(dataDir, 'brand-logo.png'))
+  }
+  candidates.push(resolve(process.cwd(), 'src/renderer/src/assets/af-logo.png'))
+  for (const path of candidates) {
+    try {
+      if (!existsSync(path)) continue
+      const st = statSync(path)
+      if (!st.isFile() || st.size === 0 || st.size > MAX_LOGO_BYTES) continue
+      const buf = readFileSync(path)
+      // Verify PNG magic signature (89 50 4E 47)
+      if (buf.length < 8 || buf[0] !== 0x89 || buf[1] !== 0x50 || buf[2] !== 0x4e || buf[3] !== 0x47) {
+        continue
+      }
+      return `data:image/png;base64,${buf.toString('base64')}`
+    } catch {
+      continue
+    }
+  }
+  return null
+}
+
+export async function exportGenericDocumentPdf(
+  parentWindow: BrowserWindow | null,
+  doc: GenericPrintDocumentInput,
+  settings: PrintSettingsDto,
+  dataDir?: string
+): Promise<{ saved: boolean; filePath?: string }> {
+  const safeName = (doc.filename || `${doc.title}-${doc.docRef}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 80)
+  const saveResult = parentWindow
+    ? await dialog.showSaveDialog(parentWindow, {
+        title: `Export ${doc.title} PDF`,
+        defaultPath: `${safeName}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+      })
+    : await dialog.showSaveDialog({
+        title: `Export ${doc.title} PDF`,
+        defaultPath: `${safeName}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }]
+      })
+  if (saveResult.canceled || !saveResult.filePath) return { saved: false }
+
+  const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDir) : null
+  const html = buildErpDocumentHtml(doc, settings, logoUri)
+  const pdfWin = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false }
+  })
+  try {
+    await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    const pdfBuf = await pdfWin.webContents.printToPDF({ printBackground: true })
+    writeFileSync(saveResult.filePath, pdfBuf)
+    return { saved: true, filePath: saveResult.filePath }
+  } finally {
+    if (!pdfWin.isDestroyed()) pdfWin.destroy()
+  }
+}
 
 function getSettingsPath(dataDir: string): string {
   return join(dataDir, PRINT_SETTINGS_FILENAME)
@@ -126,10 +189,14 @@ export async function listSystemPrinters(
   }
 }
 
-export function buildSamplePreviewHtml(settings: PrintSettingsDto): string {
+export function buildSamplePreviewHtml(settings: PrintSettingsDto, logoDataUri?: string | null): string {
   const pageCss = buildPrintPageCss(settings)
   const dateLine = settings.showDate ? `<p><strong>Date:</strong> ${escapePrintHtml(new Date().toISOString().slice(0, 10))}</p>` : ''
   const contact = [settings.businessPhone, settings.businessAddress].filter(Boolean).join(' | ')
+  const logoImg =
+    settings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:38px;width:auto;object-fit:contain;margin-right:8px;" />`
+      : ''
   const headerBanner = settings.headerText
     ? `<div style="background:#f1f5f9;padding:4px 8px;margin-bottom:8px;font-size:10px;border-left:3px solid #1e3a5f">${escapePrintHtml(settings.headerText)}</div>`
     : ''
@@ -150,10 +217,13 @@ export function buildSamplePreviewHtml(settings: PrintSettingsDto): string {
 </style></head><body>
   ${headerBanner}
   <div class="hdr">
-    <div>
-      <h1>${escapePrintHtml(settings.businessName)}</h1>
+    <div style="display:flex;align-items:center">
+      ${logoImg}
+      <div>
+        <h1>${escapePrintHtml(settings.businessName)}</h1>
       ${contact ? `<p style="margin:2px 0;color:#475569">${escapePrintHtml(contact)}</p>` : ''}
       <p style="margin:2px 0;font-size:10px;color:#64748b">Sample Print Preview — ${escapePrintHtml(settings.paperSize)} / ${escapePrintHtml(settings.orientation)} / ${escapePrintHtml(settings.colorMode)}</p>
+    </div>
     </div>
     <div style="text-align:right">
       <p style="margin:2px 0"><strong>Doc:</strong> SINV-000001</p>

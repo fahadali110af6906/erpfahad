@@ -17,11 +17,16 @@ function esc(value: string | number | null | undefined): string {
 
 export function buildSalesInvoiceHtml(
   inv: SalesInvoiceRecord,
-  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS,
+  logoDataUri?: string | null
 ): string {
   const titleNo = inv.invoiceNo || inv.draftNo
   const pageCss = buildPrintPageCss(printSettings)
   const contact = [printSettings.businessPhone, printSettings.businessAddress].filter(Boolean).join(' | ')
+  const logoImg =
+    printSettings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:40px;width:auto;object-fit:contain;margin-right:10px;" />`
+      : ''
   const headerBanner = printSettings.headerText
     ? `<div style="background:#f1f5f9;padding:4px 8px;margin-bottom:8px;font-size:10px;border-left:3px solid #1e3a5f">${esc(printSettings.headerText)}</div>`
     : ''
@@ -68,7 +73,7 @@ export function buildSalesInvoiceHtml(
   ${headerBanner}
   ${watermark}
   <div class="hdr">
-    <div><h1>${esc(printSettings.businessName)} — Sales Invoice</h1>${contact ? `<p style="margin:2px 0;color:#475569;font-size:10px">${esc(contact)}</p>` : ''}<p><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode)})</p></div>
+    <div style="display:flex;align-items:center">${logoImg}<div><h1>${esc(printSettings.businessName)} — Sales Invoice</h1>${contact ? `<p style="margin:2px 0;color:#475569;font-size:10px">${esc(contact)}</p>` : ''}<p><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode)})</p></div></div>
     <div style="text-align:right"><p><strong>No:</strong> ${esc(titleNo)} (${esc(inv.status.toUpperCase())})</p><p><strong>Date:</strong> ${esc(inv.invoiceDate)} | <strong>Location:</strong> ${esc(inv.locationCode)}</p></div>
   </div>
   <table>
@@ -86,9 +91,14 @@ export function buildSalesInvoiceHtml(
 
 export function buildCustomerStatementHtml(
   stmt: CustomerStatementResult,
-  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS,
+  logoDataUri?: string | null
 ): string {
   const pageCss = buildPrintPageCss(printSettings, 'landscape')
+  const logoImg =
+    printSettings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:36px;width:auto;object-fit:contain;margin-right:10px;" />`
+      : ''
   const footerLine = printSettings.footerText
     ? `<div style="margin-top:10px;padding-top:5px;border-top:1px solid #cbd5e1;font-size:9px;color:#64748b;text-align:center">${esc(printSettings.footerText)}</div>`
     : ''
@@ -120,7 +130,7 @@ export function buildCustomerStatementHtml(
   .legend { margin-top:8px; font-size:9px; color:#475569; }
 </style></head><body>
   <div class="hdr">
-    <div><h1>${esc(printSettings.businessName)} — Customer Account Statement</h1><p><strong>${esc(stmt.customer.name)}</strong> (${esc(stmt.customer.customerCode)})</p></div>
+    <div style="display:flex;align-items:center">${logoImg}<div><h1>${esc(printSettings.businessName)} — Customer Account Statement</h1><p><strong>${esc(stmt.customer.name)}</strong> (${esc(stmt.customer.customerCode)})</p></div></div>
     <div style="text-align:right"><p><strong>Closing Balance:</strong> ${esc(formatPaisaAsPkr(stmt.closingBalancePaisa))} ${stmt.closingBalancePaisa >= 0 ? 'DR' : 'CR'}</p></div>
   </div>
   <table>
@@ -168,19 +178,21 @@ async function saveHtmlAsPdf(
 export async function exportSalesInvoicePdf(
   parentWindow: BrowserWindow | null,
   inv: SalesInvoiceRecord,
-  printSettings?: PrintSettingsDto
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
 ): Promise<{ saved: boolean; filePath?: string }> {
   requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
   const safe = (inv.invoiceNo || inv.draftNo).replace(/[^a-zA-Z0-9_-]/g, '')
-  return saveHtmlAsPdf(parentWindow, `Sales-Invoice-${safe}.pdf`, 'Export Sales Invoice PDF', buildSalesInvoiceHtml(inv, printSettings))
+  return saveHtmlAsPdf(parentWindow, `Sales-Invoice-${safe}.pdf`, 'Export Sales Invoice PDF', buildSalesInvoiceHtml(inv, printSettings, logoDataUri))
 }
 
 export async function exportCustomerStatementPdf(
   parentWindow: BrowserWindow | null,
   stmt: CustomerStatementResult,
-  printSettings?: PrintSettingsDto
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
 ): Promise<{ saved: boolean; filePath?: string }> {
   requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
   const safe = stmt.customer.customerCode.replace(/[^a-zA-Z0-9_-]/g, '')
-  return saveHtmlAsPdf(parentWindow, `Customer-Statement-${safe}.pdf`, 'Export Customer Statement PDF', buildCustomerStatementHtml(stmt, printSettings))
+  return saveHtmlAsPdf(parentWindow, `Customer-Statement-${safe}.pdf`, 'Export Customer Statement PDF', buildCustomerStatementHtml(stmt, printSettings, logoDataUri))
 }
