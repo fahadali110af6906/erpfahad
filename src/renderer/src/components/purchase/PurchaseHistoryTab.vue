@@ -2,8 +2,10 @@
 import { onMounted, ref, watch } from 'vue'
 import { CheckCircle2, Edit3, Eye, PackageCheck, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import type { PurchaseRecord, PurchaseStatus } from '@shared/purchase'
+import type { GenericPrintDocumentInput } from '@shared/print'
 import { useAppStore } from '../../stores/appStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const appStore = useAppStore()
 const purchaseStore = usePurchaseStore()
@@ -59,6 +61,46 @@ async function confirmDraft(p: PurchaseRecord): Promise<void> {
   } else {
     appStore.showNotice(res.error ?? 'Failed to confirm purchase.')
   }
+}
+
+function buildPurchaseDoc(p: PurchaseRecord): GenericPrintDocumentInput {
+  return {
+    title: 'Factory Purchase Order',
+    docRef: p.purchaseNo,
+    docDate: p.purchaseDate,
+    statusLabel: statusLabel(p.status).toUpperCase(),
+    subtitle: `Factory: ${p.factoryName}`,
+    metaLines: [
+      `Ordered: ${p.totalOrderedPairs} pairs | Received: ${p.totalReceivedPairs} pairs | Pending: ${p.totalPendingPairs} pairs`,
+      `Inward Batches: ${p.inwardBatches.length}`
+    ],
+    headers: ['Article', 'Color', 'Packing', 'Ordered', 'Received', 'Pending', 'Rate/Pair'],
+    numericCols: [3, 4, 5, 6],
+    rows: p.lines.map((l) => [
+      l.articleCode,
+      l.colorName,
+      l.packingType,
+      l.orderedPairs,
+      l.receivedPairs,
+      l.pendingPairs,
+      `PKR ${l.perPairRate}`
+    ]),
+    totals: [
+      { label: 'Total Ordered Value (PO Only)', value: `PKR ${p.totalAmount.toLocaleString('en-US')}`, emphasize: true }
+    ],
+    footerNote: 'Purchase Order value does not represent paid amounts or factory ledger balance.',
+    filename: `PO-${p.purchaseNo}`
+  }
+}
+
+async function handleExportPurchasePdf(p: PurchaseRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildPurchaseDoc(p))
+  appStore.showNotice(out.message)
+}
+
+async function handlePrintPurchase(p: PurchaseRecord): Promise<void> {
+  const out = await printErpDocument(buildPurchaseDoc(p))
+  appStore.showNotice(out.message)
 }
 </script>
 
@@ -228,6 +270,8 @@ async function confirmDraft(p: PurchaseRecord): Promise<void> {
           </div>
         </div>
         <div class="modal-actions">
+          <button type="button" class="btn-secondary" @click="handleExportPurchasePdf(detailModal)">Export PDF</button>
+          <button type="button" class="btn-secondary" @click="handlePrintPurchase(detailModal)">Print</button>
           <button type="button" class="btn-secondary" @click="detailModal = null">Close</button>
         </div>
       </div>

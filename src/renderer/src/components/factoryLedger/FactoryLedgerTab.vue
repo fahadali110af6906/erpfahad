@@ -9,6 +9,9 @@ import {
 } from '@shared/factoryLedger'
 import { useFactoryLedgerStore, type LedgerSection } from '../../stores/factoryLedgerStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
+import type { FactoryPaymentRecord } from '@shared/factoryLedger'
+import type { GenericPrintDocumentInput } from '@shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const ledgerStore = useFactoryLedgerStore()
 const purchaseStore = usePurchaseStore()
@@ -225,6 +228,45 @@ async function reversePaymentAction(id: number, no: string): Promise<void> {
     actionSuccess.value = `Payment ${no} reversed atomically.`
     await ledgerStore.refreshFactory()
   }
+}
+
+function buildFactoryVoucherDoc(p: FactoryPaymentRecord): GenericPrintDocumentInput {
+  const fName = purchaseStore.factories.find((f) => f.id === ledgerStore.selectedFactoryId)?.name ?? `Factory #${ledgerStore.selectedFactoryId}`
+  return {
+    title: 'Factory Payment Voucher',
+    docRef: p.paymentNo,
+    docDate: p.paymentDate,
+    statusLabel: p.status.toUpperCase(),
+    subtitle: `Factory: ${fName}`,
+    metaLines: [
+      `Kind: ${p.paymentKind === 'advance' ? 'Advance Payment' : 'Payable Settlement'}`,
+      `Method: ${p.method.replace(/_/g, ' ').toUpperCase()}`,
+      p.referenceNo ? `Reference: ${p.referenceNo}` : '',
+      p.notes ? `Notes: ${p.notes}` : ''
+    ].filter(Boolean),
+    headers: ['Allocation Target', 'Status', 'Amount'],
+    numericCols: [2],
+    rows:
+      p.allocations.length > 0
+        ? p.allocations.map((a) => [a.allocationKind === 'purchase' ? (a.purchaseNo || 'PO') : 'General Payable Pool', a.status, fmt(a.amountPaisa)])
+        : [['General Pool / Advance', p.status, fmt(p.amountPaisa)]],
+    totals: [{ label: 'Voucher Total', value: fmt(p.amountPaisa), emphasize: true }],
+    footerNote: 'Authorized Signature: ___________________   Receiver Signature: ___________________',
+    filename: `Factory-Voucher-${p.paymentNo}`
+  }
+}
+
+async function handleExportVoucherPdf(p: FactoryPaymentRecord): Promise<void> {
+  clearAlerts()
+  const out = await exportErpDocumentPdf(buildFactoryVoucherDoc(p))
+  if (out.ok) actionSuccess.value = out.message
+  else actionError.value = out.message
+}
+
+async function handlePrintVoucher(p: FactoryPaymentRecord): Promise<void> {
+  clearAlerts()
+  const out = await printErpDocument(buildFactoryVoucherDoc(p))
+  if (!out.ok) actionError.value = out.message
 }
 
 async function submitIssueCheque(paymentId: number): Promise<void> {
@@ -679,6 +721,8 @@ async function reverseInwardAction(batchId: number, batchNo: string): Promise<vo
               </td>
               <td><span class="fl-badge" :class="`st-${p.status}`">{{ p.status }}</span></td>
               <td class="fl-actions">
+                <button type="button" class="erp-btn erp-btn-sm" @click="handleExportVoucherPdf(p)">PDF</button>
+                <button type="button" class="erp-btn erp-btn-sm" @click="handlePrintVoucher(p)">Print</button>
                 <button v-if="p.status === 'draft' && p.method !== 'cheque'" type="button" class="erp-btn erp-btn-sm erp-btn-primary" @click="approvePayment(p.id, p.paymentNo)">Approve & Post</button>
                 <button v-if="p.status === 'draft' && p.method === 'cheque'" type="button" class="erp-btn erp-btn-sm erp-btn-primary" @click="chqIssueForm.paymentId = p.id">Issue Cheque</button>
                 <button v-if="p.status === 'draft'" type="button" class="erp-btn erp-btn-sm" @click="cancelPaymentDraft(p.id, p.paymentNo)">Cancel</button>

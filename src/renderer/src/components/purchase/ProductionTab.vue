@@ -6,6 +6,8 @@ import type {
   ProductionPackingType,
   ProductionReportRow
 } from '../../../../shared/production'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -123,6 +125,50 @@ async function receiveAll(o: ProductionOrderRecord): Promise<void> {
 onMounted(() => {
   void loadAll()
 })
+
+function buildProductionDoc(): GenericPrintDocumentInput {
+  if (viewMode.value === 'report') {
+    return {
+      title: 'Production Cost Report',
+      docRef: `PRD-RPT-${today()}`,
+      docDate: today(),
+      headers: ['Factory', 'Design', 'Color', 'Orders', 'Planned Pr', 'Received Pr', 'Material', 'Labor', 'Total Cost'],
+      numericCols: [3, 4, 5, 6, 7, 8],
+      rows: report.value.map((r) => [r.factoryName, r.designCode, r.colorName, r.orderCount, r.plannedPairs, r.receivedPairs, fmtPkr(r.totalMaterialCostPaisa), fmtPkr(r.totalLaborCostPaisa), fmtPkr(r.totalProductionCostPaisa)]),
+      orientation: 'landscape',
+      filename: `Production-Cost-Report-${today()}`
+    }
+  }
+  return {
+    title: 'Production Work Orders',
+    docRef: `PRD-WO-${today()}`,
+    docDate: today(),
+    headers: ['Order #', 'Factory', 'Design / Color', 'Packing', 'Recv / Plan', 'Material', 'Labor', 'Total Cost', 'Status'],
+    numericCols: [5, 6, 7],
+    rows: orders.value.map((o) => [
+      o.orderNo,
+      o.factoryName,
+      `${o.designCode} / ${o.colorName}`,
+      o.packingType,
+      `${o.receivedPackets}/${o.plannedPackets} pkt`,
+      fmtPkr(o.totalMaterialCostPaisa),
+      fmtPkr(o.totalLaborCostPaisa),
+      fmtPkr(o.totalProductionCostPaisa),
+      o.status.toUpperCase()
+    ]),
+    orientation: 'landscape',
+    filename: `Production-Orders-${today()}`
+  }
+}
+
+async function exportProdPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildProductionDoc())
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printProd(): Promise<void> {
+  const out = await printErpDocument(buildProductionDoc())
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
@@ -134,6 +180,8 @@ onMounted(() => {
     <div class="pr-tabs">
       <button type="button" :class="{ active: viewMode === 'orders' }" @click="viewMode = 'orders'">Work Orders</button>
       <button type="button" :class="{ active: viewMode === 'report' }" @click="viewMode = 'report'">Production Cost Report</button>
+      <button type="button" @click="exportProdPdf">Export PDF</button>
+      <button type="button" @click="printProd">Print</button>
     </div>
 
     <template v-if="viewMode === 'orders'">

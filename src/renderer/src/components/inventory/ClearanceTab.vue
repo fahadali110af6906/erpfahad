@@ -8,6 +8,8 @@ import {
   type ClearanceRecord,
   type ClearanceReportSummary
 } from '../../../../shared/clearance'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -204,6 +206,36 @@ async function reverse(id: number): Promise<void> {
 onMounted(() => {
   void loadAll()
 })
+
+function buildClearanceDoc(r: ClearanceRecord): GenericPrintDocumentInput {
+  return {
+    title: 'Clearance Sale & Factory Recovery Voucher',
+    docRef: r.clearanceNo,
+    docDate: r.clearanceDate,
+    statusLabel: r.status.toUpperCase(),
+    subtitle: `Factory: ${r.factoryName} | Design: ${r.designCode} / ${r.colorName}`,
+    metaLines: [
+      `Packing: ${r.packingType} × ${r.packetCount} (${r.totalPairs} pairs)`,
+      `Reference: ${r.referenceNo || '—'} | Reason: ${r.reason || '—'}`
+    ],
+    headers: ['Description', 'Pairs', 'Original Cost', 'Clearance Sale', 'Factory Recovery'],
+    numericCols: [1, 2, 3, 4],
+    rows: [[`${r.designCode} / ${r.colorName} (${r.packingType})`, r.totalPairs, fmtPkr(r.totalPurchaseCostPaisa), fmtPkr(r.totalClearanceSalePaisa), fmtPkr(r.factoryRecoveryPaisa)]],
+    totals: [
+      { label: 'Factory Recovery = max(0, cost − sale)', value: fmtPkr(r.factoryRecoveryPaisa), emphasize: true }
+    ],
+    filename: `Clearance-${r.clearanceNo}`
+  }
+}
+
+async function exportClearancePdf(r: ClearanceRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildClearanceDoc(r))
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printClearance(r: ClearanceRecord): Promise<void> {
+  const out = await printErpDocument(buildClearanceDoc(r))
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
@@ -321,6 +353,8 @@ onMounted(() => {
           <td class="num"><strong>{{ fmtPkr(r.factoryRecoveryPaisa) }}</strong></td>
           <td><span class="badge" :class="r.status">{{ r.status }}</span></td>
           <td>
+            <button type="button" @click="exportClearancePdf(r)">PDF</button>
+            <button type="button" @click="printClearance(r)">Print</button>
             <button v-if="isOwner && r.status === 'draft'" type="button" :disabled="submitting" @click="approve(r.id)">
               Approve &amp; Post
             </button>

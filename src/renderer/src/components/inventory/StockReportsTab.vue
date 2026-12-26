@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { SHOE_SIZES } from '@shared/inventory'
+import type { GenericPrintDocumentInput } from '@shared/print'
+import { useAppStore } from '../../stores/appStore'
 import { useStockStore } from '../../stores/stockStore'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
+const appStore = useAppStore()
 const stockStore = useStockStore()
 const reportType = ref<'by-design' | 'by-color' | 'by-location' | 'opening' | 'adjustments' | 'transfers'>('by-design')
 
@@ -63,6 +67,65 @@ const filteredLedger = computed(() => {
   }
   return []
 })
+
+function buildStockReportDoc(): GenericPrintDocumentInput {
+  const todayStr = new Date().toISOString().slice(0, 10)
+  if (reportType.value === 'by-design') {
+    return {
+      title: 'Current Stock by Design',
+      docRef: `STK-DSN-${todayStr}`,
+      docDate: todayStr,
+      headers: ['Article Code', 'Design Name', 'Total Physical Pairs'],
+      numericCols: [2],
+      rows: byDesign.value.map((r) => [r.articleCode, r.designName, r.pairs]),
+      totals: [{ label: 'Grand Total Pairs', value: String(byDesign.value.reduce((s, r) => s + r.pairs, 0)), emphasize: true }],
+      filename: `Stock-By-Design-${todayStr}`
+    }
+  }
+  if (reportType.value === 'by-color') {
+    return {
+      title: 'Current Stock by Color',
+      docRef: `STK-CLR-${todayStr}`,
+      docDate: todayStr,
+      headers: ['Color', 'Total Physical Pairs'],
+      numericCols: [1],
+      rows: byColor.value.map((r) => [r.colorName, r.pairs]),
+      totals: [{ label: 'Grand Total Pairs', value: String(byColor.value.reduce((s, r) => s + r.pairs, 0)), emphasize: true }],
+      filename: `Stock-By-Color-${todayStr}`
+    }
+  }
+  if (reportType.value === 'by-location') {
+    return {
+      title: 'Stock by Location & Size Matrix',
+      docRef: `STK-LOC-${todayStr}`,
+      docDate: todayStr,
+      headers: ['Location', '36', '37', '38', '39', '40', '41', 'Total Pairs'],
+      numericCols: [1, 2, 3, 4, 5, 6, 7],
+      rows: byLocation.value.map((r) => [r.locationName, r.s[36], r.s[37], r.s[38], r.s[39], r.s[40], r.s[41], r.pairs]),
+      orientation: 'landscape',
+      filename: `Stock-By-Location-${todayStr}`
+    }
+  }
+  return {
+    title: `Stock Ledger Report (${reportType.value})`,
+    docRef: `STK-LDG-${todayStr}`,
+    docDate: todayStr,
+    headers: ['Reference', 'Date', 'Article', 'Color', 'Location', 'Size', 'Delta', 'Reason'],
+    numericCols: [5, 6],
+    rows: filteredLedger.value.map((e) => [e.referenceNo, e.transactionDate, e.articleCode, e.colorName, e.locationName, e.size, e.deltaPairs, e.reason || e.notes || '']),
+    orientation: 'landscape',
+    filename: `Stock-Report-${reportType.value}-${todayStr}`
+  }
+}
+
+async function handleExportStockPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildStockReportDoc())
+  appStore.showNotice(out.message)
+}
+async function handlePrintStockReport(): Promise<void> {
+  const out = await printErpDocument(buildStockReportDoc())
+  appStore.showNotice(out.message)
+}
 </script>
 
 <template>
@@ -75,14 +138,18 @@ const filteredLedger = computed(() => {
         </div>
       </div>
 
-      <select v-model="reportType" class="erp-input catalog-filter-select">
-        <option value="by-design">Current Stock by Design</option>
-        <option value="by-color">Current Stock by Color</option>
-        <option value="by-location">Stock by Location &amp; Size</option>
-        <option value="opening">Opening Stock Report</option>
-        <option value="adjustments">Stock Adjustment Report</option>
-        <option value="transfers">Transfer History Report</option>
-      </select>
+      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+        <select v-model="reportType" class="erp-input catalog-filter-select">
+          <option value="by-design">Current Stock by Design</option>
+          <option value="by-color">Current Stock by Color</option>
+          <option value="by-location">Stock by Location &amp; Size</option>
+          <option value="opening">Opening Stock Report</option>
+          <option value="adjustments">Stock Adjustment Report</option>
+          <option value="transfers">Transfer History Report</option>
+        </select>
+        <button type="button" class="btn-secondary" @click="handleExportStockPdf">Export PDF</button>
+        <button type="button" class="btn-secondary" @click="handlePrintStockReport">Print</button>
+      </div>
     </div>
 
     <div class="table-scroll">

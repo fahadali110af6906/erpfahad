@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../../stores/authStore'
 import type { RepairCaseRecord, RepairFactoryReportRow } from '../../../../shared/repairs'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -196,6 +198,57 @@ async function step(
 onMounted(() => {
   void loadAll()
 })
+
+function buildRepairSlipDoc(c: RepairCaseRecord): GenericPrintDocumentInput {
+  return {
+    title: 'Defective Shoe Repair Slip',
+    docRef: c.repairNo,
+    docDate: today(),
+    statusLabel: c.status.toUpperCase(),
+    subtitle: `Customer: ${c.customerName} | Responsible Factory: ${c.factoryName}`,
+    metaLines: [
+      `Item: ${c.designCode} / ${c.colorName} / Size ${c.size}`,
+      `Defect: ${c.defectDescription}`,
+      c.repairInstructions ? `Instructions: ${c.repairInstructions}` : '',
+      `Note: Repaired shoes return directly to the customer (never enter sellable stock).`
+    ].filter(Boolean),
+    headers: ['Repair #', 'Design/Color/Size', 'Factory', 'Cost Approved', 'Repair Cost'],
+    numericCols: [4],
+    rows: [[c.repairNo, `${c.designCode} / ${c.colorName} / ${c.size}`, c.factoryName, c.costApproved ? 'YES' : 'Pending', fmtPkr(c.repairCostPaisa)]],
+    totals: [{ label: 'Factory-Paid Repair Cost', value: fmtPkr(c.repairCostPaisa), emphasize: true }],
+    filename: `Repair-${c.repairNo}`
+  }
+}
+
+function buildRepairReportDoc(): GenericPrintDocumentInput {
+  return {
+    title: 'Repair Factory Performance Report',
+    docRef: `RPR-RPT-${today()}`,
+    docDate: today(),
+    headers: ['Factory', 'Total', 'Pending', 'Overdue', 'Completed', 'Failed', 'Approved Cost'],
+    numericCols: [1, 2, 3, 4, 5, 6],
+    rows: report.value.map((r) => [r.factoryName, r.totalCases, r.pendingCases, r.overdueCases, r.completedCases, r.failedCases, fmtPkr(r.totalApprovedCostPaisa)]),
+    orientation: 'landscape',
+    filename: `Repair-Report-${today()}`
+  }
+}
+
+async function exportRepairPdf(c: RepairCaseRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildRepairSlipDoc(c))
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printRepair(c: RepairCaseRecord): Promise<void> {
+  const out = await printErpDocument(buildRepairSlipDoc(c))
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
+async function exportRepairReportPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildRepairReportDoc())
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printRepairReport(): Promise<void> {
+  const out = await printErpDocument(buildRepairReportDoc())
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
@@ -215,6 +268,8 @@ onMounted(() => {
       <button type="button" class="refresh-btn" :disabled="loading" @click="loadAll">
         {{ loading ? 'Loading...' : 'Refresh' }}
       </button>
+      <button v-if="viewMode === 'report'" type="button" @click="exportRepairReportPdf">Export PDF</button>
+      <button v-if="viewMode === 'report'" type="button" @click="printRepairReport">Print</button>
     </div>
 
     <template v-if="viewMode === 'cases'">
@@ -331,6 +386,8 @@ onMounted(() => {
             </td>
             <td>{{ c.isOverdue ? 'YES' : 'No' }}</td>
             <td class="actions-cell">
+              <button type="button" @click="exportRepairPdf(c)">PDF</button>
+              <button type="button" @click="printRepair(c)">Print</button>
               <button v-if="isOwner && c.status === 'created'" type="button" @click="step(c.id, 'sent_to_factory')">
                 Send to Factory
               </button>

@@ -7,7 +7,9 @@ import type {
   InvoiceOutstandingRow
 } from '../../../../shared/customerReceipts'
 import { formatPaisaAsPkr } from '../../../../shared/factoryLedger'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
 import { useAuthStore } from '../../stores/authStore'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const customers = ref<CustomerRecord[]>([])
@@ -97,6 +99,42 @@ async function reverseReceipt(id: number): Promise<void> {
   await loadAll()
 }
 
+function buildReceiptDoc(r: CustomerReceiptRecord): GenericPrintDocumentInput {
+  const meta: string[] = [
+    `Customer: ${r.customerName}`,
+    `Method: ${r.paymentMethod.replace(/_/g, ' ').toUpperCase()}`
+  ]
+  if (r.referenceNo) meta.push(`Reference: ${r.referenceNo}`)
+  if (r.cheque) meta.push(`Cheque: ${r.cheque.chequeNo} (${r.cheque.bankName}) — ${r.cheque.status}`)
+  if (r.notes) meta.push(`Notes: ${r.notes}`)
+  return {
+    title: 'Customer Payment Receipt',
+    docRef: r.receiptNo,
+    docDate: r.receiptDate,
+    statusLabel: r.status.toUpperCase(),
+    metaLines: meta,
+    headers: ['Description', 'Method', 'Amount'],
+    numericCols: [2],
+    rows: [[`Payment received from ${r.customerName}`, r.paymentMethod, formatPaisaAsPkr(r.amountPaisa)]],
+    totals: [
+      { label: 'Receipt Amount', value: formatPaisaAsPkr(r.amountPaisa), emphasize: true },
+      { label: 'Unallocated Advance', value: formatPaisaAsPkr(r.remainingAdvancePaisa) }
+    ],
+    footerNote: 'Thank you for your payment — شکریہ!',
+    filename: `Receipt-${r.receiptNo}`
+  }
+}
+
+async function exportReceiptPdf(r: CustomerReceiptRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildReceiptDoc(r))
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+
+async function printReceipt(r: CustomerReceiptRecord): Promise<void> {
+  const out = await printErpDocument(buildReceiptDoc(r))
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
+
 onMounted(() => {
   void loadAll()
 })
@@ -137,6 +175,8 @@ onMounted(() => {
             <td>{{ formatPaisaAsPkr(r.remainingAdvancePaisa) }}</td>
             <td>{{ r.status }}</td>
             <td>
+              <button type="button" class="rc-btn sm" @click="exportReceiptPdf(r)">PDF</button>
+              <button type="button" class="rc-btn sm" @click="printReceipt(r)">Print</button>
               <button v-if="r.status === 'draft' && authStore.isOwner" type="button" class="rc-btn sm" @click="approve(r.id)">Approve</button>
               <button v-if="r.cheque?.status === 'issued_pending' && r.status === 'pending_clearance' && authStore.isOwner" type="button" class="rc-btn sm" @click="transitionCheque(r.cheque.id, 'cleared')">Clear</button>
               <button v-if="r.cheque?.status === 'issued_pending' && r.status === 'pending_clearance' && authStore.isOwner" type="button" class="rc-btn sm" @click="transitionCheque(r.cheque.id, 'bounced')">Bounce</button>

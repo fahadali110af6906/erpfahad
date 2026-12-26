@@ -1064,11 +1064,11 @@ export function generatePayrollDraft(
 
     const employees = db
       .prepare(
-        `SELECT id FROM employees
+        `SELECT id, joining_date FROM employees
          WHERE status = 'active' AND joining_date <= ?
          ORDER BY employee_code ASC`
       )
-      .all(end) as Array<{ id: number }>
+      .all(end) as Array<{ id: number; joining_date: string }>
 
     const attStmt = db.prepare(
       `SELECT
@@ -1081,6 +1081,12 @@ export function generatePayrollDraft(
          COALESCE(SUM(overtime_minutes), 0) AS overtime_minutes
        FROM employee_attendance
        WHERE employee_id = ? AND attendance_date >= ? AND attendance_date <= ?`
+    )
+    const attDatesStmt = db.prepare(
+      `SELECT attendance_date, status
+       FROM employee_attendance
+       WHERE employee_id = ? AND attendance_date >= ? AND attendance_date <= ?
+       ORDER BY attendance_date ASC`
     )
     const insLine = db.prepare(
       `INSERT INTO payroll_run_lines (
@@ -1118,8 +1124,59 @@ export function generatePayrollDraft(
       } else if (sal.payType === 'daily') {
         earnedSalaryPaisa = (presentDays + paidLeaveDays + halfDays) * dailyRate
       } else {
-        // weekly: pro-rated by daily rate over payable days
-        earnedSalaryPaisa = (presentDays + paidLeaveDays + halfDays) * dailyRate
+        // weekly: respect configured weeklyOffDay, weeklyOffPaid, and incompleteWeekPolicy
+        const effPolicy = payrollPolicy ?? DEFAULT_PAYROLL_POLICY
+        const attRows = attDatesStmt.all(emp.id, start, end) as Array<{
+          attendance_date: string
+          status: string
+        }>
+        const recordedDates = new Set(attRows.map((r) => r.attendance_date))
+        const effStart = emp.joining_date > start ? emp.joining_date : start
+
+        let paidWeeklyOffDays = 0
+        if (effPolicy.weeklyOffPaid) {
+          const cur = new Date(`${effStart}T00:00:00Z`)
+          const endDt = new Date(`${end}T00:00:00Z`)
+          while (cur <= endDt) {
+            const iso = cur.toISOString().slice(0, 10)
+            if (cur.getUTCDay() === effPolicy.weeklyOffDay && !recordedDates.has(iso)) {
+              paidWeeklyOffDays += 1
+            }
+            cur.setUTCDate(cur.getUTCDate() + 1)
+          }
+        }
+
+        const payableDays = presentDays + paidLeaveDays + halfDays
+        if (effPolicy.incompleteWeekPolicy === 'full_week' && payableDays > 0) {
+          // Group attendance rows by week starting the day after weeklyOffDay
+          const weekBuckets = new Map<string, { payable: number; unpaid: number }>()
+          for (const row of attRows) {
+            const dt = new Date(`${row.attendance_date}T00:00:00Z`)
+            const day = dt.getUTCDay()
+            const diffFromWeekStart = (day - ((effPolicy.weeklyOffDay + 1) % 7) + 7) % 7
+            const weekStart = new Date(dt)
+            weekStart.setUTCDate(dt.getUTCDate() - diffFromWeekStart)
+            const key = weekStart.toISOString().slice(0, 10)
+            const bucket = weekBuckets.get(key) ?? { payable: 0, unpaid: 0 }
+            if (row.status === 'present' || row.status === 'paid_leave' || row.status === 'half_day') {
+              bucket.payable += 1
+            } else {
+              bucket.unpaid += 1
+            }
+            weekBuckets.set(key, bucket)
+          }
+          let fullWeeksEarned = 0
+          for (const bucket of weekBuckets.values()) {
+            if (bucket.payable > 0 && bucket.unpaid === 0) {
+              fullWeeksEarned += sal.baseSalaryPaisa
+            } else {
+              fullWeeksEarned += bucket.payable * dailyRate
+            }
+          }
+          earnedSalaryPaisa = fullWeeksEarned
+        } else {
+          earnedSalaryPaisa = (payableDays + paidWeeklyOffDays) * dailyRate
+        }
       }
 
       const halfDayDeductionPaisa =
