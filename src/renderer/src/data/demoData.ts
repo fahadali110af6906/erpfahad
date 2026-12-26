@@ -146,8 +146,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'ShoppingCart',
     gradientStart: '#32AEB8',
     gradientEnd: '#27A3BB',
-    mappedScreen: 'Screen 07 — Wholesale Bookings (Planned)',
-    phaseNote: 'Planned for a future phase — sales draft invoices are currently handled under Invoices & Billing.'
+    mappedScreen: 'Screen 07 — Wholesale Orders & Bookings',
+    phaseNote: 'Active — Multi-line wholesale orders, DRF drafts, stock checks, Owner approval to SINV, rejection & cancellation.'
   },
   {
     id: 'dealers-retailers',
@@ -256,7 +256,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     items: [
       { label: 'Stock & Inventory', action: 'navigate', targetModule: 'stock-inventory' },
       { label: 'Carton & Size Matrix (36-41)', action: 'navigate', targetModule: 'carton-matrix' },
-      { label: 'Wholesale Bookings (Planned)', action: 'navigate', targetModule: 'wholesale-bookings' },
+      { label: 'Wholesale Bookings', action: 'navigate', targetModule: 'wholesale-bookings' },
       { label: 'Dealers & Retailers', action: 'navigate', targetModule: 'dealers-retailers' },
       { label: 'Factory Purchase', action: 'navigate', targetModule: 'factory-purchase' }
     ]
@@ -265,7 +265,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     id: 'sales',
     label: 'Sales',
     items: [
-      { label: 'Wholesale Bookings (Planned)', action: 'navigate', targetModule: 'wholesale-bookings' },
+      { label: 'Wholesale Bookings', action: 'navigate', targetModule: 'wholesale-bookings' },
       { label: 'Invoices & Approval Queue', action: 'navigate', targetModule: 'invoices-billing' }
     ]
   },

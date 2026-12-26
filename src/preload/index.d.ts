@@ -327,6 +327,7 @@ import type {
   UpdateCustomerInput
 } from '../shared/customers'
 import type {
+  CancelDraftInput,
   RejectDraftInput,
   ReverseInvoiceInput,
   SalesInvoiceFilter,
@@ -359,6 +360,7 @@ export interface SalesInvoiceBridgeApi {
   saveDraft: (input: SaveSalesDraftInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
   approve: (invoiceId: number) => Promise<CatalogApiResult<SalesInvoiceRecord>>
   rejectDraft: (input: RejectDraftInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
+  cancelDraft: (input: CancelDraftInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
   reviseRejected: (rejectedInvoiceId: number) => Promise<CatalogApiResult<SalesInvoiceRecord>>
   reverse: (input: ReverseInvoiceInput) => Promise<CatalogApiResult<SalesInvoiceRecord>>
   exportPdf: (invoiceId: number) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>

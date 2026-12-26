@@ -3,10 +3,12 @@ import { expectedPairsPerSize, SHOE_SIZES, type PackingType } from '../../shared
 import { pkrInputToPaisaAllowZero, realPkrToPaisaStrict } from '../../shared/factoryLedger'
 import { expandPacketsToSizes } from '../../shared/inventory'
 import {
+  CancelDraftInputSchema,
   RejectDraftInputSchema,
   ReverseInvoiceInputSchema,
   SalesInvoiceFilterSchema,
   SaveSalesDraftInputSchema,
+  type CancelDraftInput,
   type RejectDraftInput,
   type ReverseInvoiceInput,
   type SalesInvoiceFilter,
@@ -219,6 +221,7 @@ export function saveSalesInvoiceDraft(
     const now = new Date().toISOString()
 
     // Compute strict integer paisa totals & verify rate overrides/discounts
+    const seenLineKeys = new Set<string>()
     let subtotalGrossPaisa = 0
     let lineDiscountTotalPaisa = 0
     let totalPackets6 = 0
@@ -228,6 +231,13 @@ export function saveSalesInvoiceDraft(
     let needsDiscountPerm = false
 
     const computedLines = input.lines.map((line, idx) => {
+      const lineKey = `${line.designId}:${line.colorId}:${line.packingType}`
+      if (seenLineKeys.has(lineKey)) {
+        throw new Error(
+          `Line ${idx + 1}: Duplicate design/color/packing combination in this order. Adjust packet count on the existing line instead.`
+        )
+      }
+      seenLineKeys.add(lineKey)
       const design = db
         .prepare(
           `SELECT d.id, d.status, pp.per_pair_price
@@ -639,6 +649,58 @@ export function rejectSalesInvoiceDraft(
       actorUsername: actor.userName,
       actorRole: actor.userRole,
       eventType: 'sales_invoice.draft_rejected',
+      targetType: 'sales_invoice',
+      targetId: String(input.invoiceId),
+      outcome: 'success',
+      details: { draftNo: inv.draft_no, reason: input.reason }
+    })
+  })
+  tx.immediate()
+
+  return mapInvoiceRecord(db, input.invoiceId)
+}
+
+/**
+ * Cancel a draft wholesale order / sales invoice while preserving history permanently.
+ * Owner can cancel any draft; Salesman can cancel only their own draft.
+ * Consumes NO SINV number and causes ZERO stock or ledger impact.
+ */
+export function cancelSalesInvoiceDraft(
+  db: Database.Database,
+  rawInput: CancelDraftInput
+): SalesInvoiceRecord {
+  const actor = requirePermission('sales.invoice.draft.edit', 'Cancel Draft Sales Order')
+  const input = CancelDraftInputSchema.parse(rawInput)
+
+  const tx = db.transaction(() => {
+    const inv = db
+      .prepare(`SELECT id, status, draft_no, created_by_id, notes FROM sales_invoices WHERE id = ?`)
+      .get(input.invoiceId) as
+      | { id: number; status: string; draft_no: string; created_by_id: string; notes: string }
+      | undefined
+    if (!inv) throw new Error(`Sales order draft #${input.invoiceId} not found.`)
+    if (inv.status !== 'draft') {
+      throw new Error(`Only draft orders can be cancelled (current status: ${inv.status}).`)
+    }
+    if (actor.userRole === 'salesman' && inv.created_by_id !== actor.userId) {
+      throw new Error('Salesman can only cancel their own draft orders.')
+    }
+
+    const now = new Date().toISOString()
+    const cancelNote = `[CANCELLED by ${actor.userName} (${actor.userRole}) on ${now.slice(0, 10)}: ${input.reason}]`
+    const updatedNotes = inv.notes ? `${inv.notes}\n${cancelNote}` : cancelNote
+
+    db.prepare(
+      `UPDATE sales_invoices
+       SET status = 'cancelled_draft', notes = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(updatedNotes, now, input.invoiceId)
+
+    appendAuditEvent(db, {
+      actorUserId: actor.userId,
+      actorUsername: actor.userName,
+      actorRole: actor.userRole,
+      eventType: 'sales_invoice.draft_cancelled',
       targetType: 'sales_invoice',
       targetId: String(input.invoiceId),
       outcome: 'success',

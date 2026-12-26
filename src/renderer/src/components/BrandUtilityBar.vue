@@ -27,9 +27,8 @@ const formattedDate = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit'
 }).format(new Date())
 
-function onQuickAction(label: string, target: Parameters<typeof store.navigateTo>[0]): void {
-  store.navigateTo(target)
-  store.showNotice(`${label}: Planned for a future phase (no records created).`)
+function onQuickAction(target: Parameters<typeof store.navigateTo>[0], subTab?: string): void {
+  store.navigateTo(target, subTab)
 }
 </script>
 
@@ -49,7 +48,7 @@ function onQuickAction(label: string, target: Parameters<typeof store.navigateTo
           type="button"
           class="qa-btn"
           style="background: #eb4c72"
-          @click="onQuickAction('New Wholesale Order', 'wholesale-bookings')"
+          @click="onQuickAction('wholesale-bookings', 'new-order')"
         >
           <Plus :size="13" />
           New Wholesale Order
@@ -58,7 +57,7 @@ function onQuickAction(label: string, target: Parameters<typeof store.navigateTo
           type="button"
           class="qa-btn"
           style="background: #28a4b0"
-          @click="onQuickAction('Add Carton Stock', 'stock-inventory')"
+          @click="onQuickAction('stock-inventory')"
         >
           <Plus :size="13" />
           Add Carton Stock
@@ -67,7 +66,7 @@ function onQuickAction(label: string, target: Parameters<typeof store.navigateTo
           type="button"
           class="qa-btn"
           style="background: #20a168"
-          @click="onQuickAction('Receive Payment', 'cash-bank')"
+          @click="onQuickAction('cash-bank')"
         >
           <Banknote :size="13" />
           Receive Payment
@@ -76,7 +75,7 @@ function onQuickAction(label: string, target: Parameters<typeof store.navigateTo
           type="button"
           class="qa-btn"
           style="background: #3a6cdd"
-          @click="onQuickAction('Issue Bilty / Cargo', 'cargo-bilty')"
+          @click="onQuickAction('cargo-bilty')"
         >
           <Truck :size="13" />
           Issue Bilty / Cargo

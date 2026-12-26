@@ -47,6 +47,12 @@ export const RejectDraftInputSchema = z.object({
 })
 export type RejectDraftInput = z.infer<typeof RejectDraftInputSchema>
 
+export const CancelDraftInputSchema = z.object({
+  invoiceId: z.number().int().positive(),
+  reason: z.string().trim().min(5, 'Cancellation reason must be at least 5 characters').max(400)
+})
+export type CancelDraftInput = z.infer<typeof CancelDraftInputSchema>
+
 export const ReverseInvoiceInputSchema = z.object({
   invoiceId: z.number().int().positive(),
   physicalGoodsVerified: z.boolean(),

@@ -167,6 +167,7 @@ const api: AfErpApi = {
     saveDraft: (input) => ipcRenderer.invoke('sales:invoice-save-draft', input),
     approve: (invoiceId) => ipcRenderer.invoke('sales:invoice-approve', invoiceId),
     rejectDraft: (input) => ipcRenderer.invoke('sales:invoice-reject-draft', input),
+    cancelDraft: (input) => ipcRenderer.invoke('sales:invoice-cancel-draft', input),
     reviseRejected: (rejectedInvoiceId) =>
       ipcRenderer.invoke('sales:invoice-revise-rejected', rejectedInvoiceId),
     reverse: (input) => ipcRenderer.invoke('sales:invoice-reverse', input),

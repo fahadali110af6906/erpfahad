@@ -10,6 +10,7 @@ import {
 export const useAppStore = defineStore('app', () => {
   const activeModuleId = ref<RibbonModuleId>('dashboard')
   const pendingSettingsTab = ref<string | null>(null)
+  const pendingBookingsTab = ref<string | null>(null)
   const direction = ref<'ltr' | 'rtl'>('ltr')
   const selectedGodown = ref<string>(GODOWN_OPTIONS[0])
   const searchQuery = ref<string>('')
@@ -25,11 +26,18 @@ export const useAppStore = defineStore('app', () => {
   function navigateTo(moduleId: RibbonModuleId, subTab?: string): void {
     activeModuleId.value = moduleId
     pendingSettingsTab.value = moduleId === 'system-settings' ? (subTab ?? null) : null
+    pendingBookingsTab.value = moduleId === 'wholesale-bookings' ? (subTab ?? null) : null
   }
 
   function consumePendingSettingsTab(): string | null {
     const tab = pendingSettingsTab.value
     pendingSettingsTab.value = null
+    return tab
+  }
+
+  function consumePendingBookingsTab(): string | null {
+    const tab = pendingBookingsTab.value
+    pendingBookingsTab.value = null
     return tab
   }
 
@@ -61,6 +69,7 @@ export const useAppStore = defineStore('app', () => {
     activeModuleId,
     activeModule,
     pendingSettingsTab,
+    pendingBookingsTab,
     direction,
     selectedGodown,
     searchQuery,
@@ -70,6 +79,7 @@ export const useAppStore = defineStore('app', () => {
     isMaximized,
     navigateTo,
     consumePendingSettingsTab,
+    consumePendingBookingsTab,
     toggleDirection,
     showNotice,
     setMaximized

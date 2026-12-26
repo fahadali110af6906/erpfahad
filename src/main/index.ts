@@ -243,6 +243,7 @@ import {
 } from './database/customerImportRepository'
 import {
   approveSalesInvoice,
+  cancelSalesInvoiceDraft,
   getSalesInvoiceById,
   listSalesInvoices,
   rejectSalesInvoiceDraft,
@@ -263,6 +264,7 @@ import {
   UpdateCustomerInputSchema
 } from '../shared/customers'
 import {
+  CancelDraftInputSchema,
   RejectDraftInputSchema,
   ReverseInvoiceInputSchema,
   SalesInvoiceFilterSchema,
@@ -979,6 +981,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle('sales:invoice-revise-rejected', (_event, rawId: unknown) => {
     try {
       return { ok: true, data: reviseRejectedInvoiceDraft(getDatabase(), Number(rawId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('sales:invoice-cancel-draft', (_event, rawInput: unknown) => {
+    try {
+      const input = CancelDraftInputSchema.parse(rawInput ?? {})
+      return { ok: true, data: cancelSalesInvoiceDraft(getDatabase(), input) }
     } catch (err) {
       return formatError(err)
     }

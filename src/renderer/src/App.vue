@@ -12,6 +12,7 @@ import FactoryPurchaseHub from './components/purchase/FactoryPurchaseHub.vue'
 import SystemSettingsHub from './components/settings/SystemSettingsHub.vue'
 import CustomersHub from './components/customers/CustomersHub.vue'
 import SalesInvoicesHub from './components/sales/SalesInvoicesHub.vue'
+import WholesaleBookingsHub from './components/sales/WholesaleBookingsHub.vue'
 import CashBankHub from './components/cashBank/CashBankHub.vue'
 import DeliveryHub from './components/delivery/DeliveryHub.vue'
 import ReportsHub from './components/reports/ReportsHub.vue'
@@ -93,6 +94,7 @@ onBeforeUnmount(() => {
         <DashboardView v-if="store.activeModuleId === 'dashboard'" />
         <StockInventoryHub v-else-if="store.activeModuleId === 'stock-inventory'" />
         <SizeMatrixView v-else-if="store.activeModuleId === 'carton-matrix'" />
+        <WholesaleBookingsHub v-else-if="store.activeModuleId === 'wholesale-bookings'" />
         <FactoryPurchaseHub v-else-if="store.activeModuleId === 'factory-purchase'" />
         <CustomersHub v-else-if="store.activeModuleId === 'dealers-retailers'" />
         <SalesInvoicesHub v-else-if="store.activeModuleId === 'invoices-billing'" />
