@@ -29,6 +29,7 @@ import {
 } from '../src/main/database/staffPayrollRepository'
 import { setSessionUserForTesting } from '../src/main/services/authSession'
 import { DEFAULT_SALESMAN_PERMISSIONS } from '../src/shared/auth'
+import { buildUtf8Csv } from '../src/shared/reports'
 
 const OWNER = { userId: 'owner-p29', userName: 'Owner P29', userRole: 'owner' as const }
 const SALESMAN = {
@@ -496,5 +497,60 @@ describe('Phase 29.1 — Staff & Payroll Foundation', () => {
         reason: 'Should be blocked'
       })
     ).toThrow(/locked by approved payroll/i)
+  })
+
+  it('calculates Daily and Weekly payroll from established rules and exports safe UTF-8 CSV (Urdu/English & empty)', () => {
+    const { db } = setup()
+    const dailyEmp = createEmployee(db, {
+      fullName: 'احمد دیہاڑی',
+      cnic: '',
+      phone: '',
+      address: '',
+      designation: 'Helper',
+      department: 'warehouse',
+      joiningDate: '2026-01-01',
+      payType: 'daily',
+      baseSalaryPkr: 1500, // 1,500 PKR / day
+      notes: ''
+    })
+    const weeklyEmp = createEmployee(db, {
+      fullName: 'Bilal Weekly',
+      cnic: '',
+      phone: '',
+      address: '',
+      designation: 'Packer',
+      department: 'warehouse',
+      joiningDate: '2026-01-01',
+      payType: 'weekly',
+      baseSalaryPkr: 7000, // 1,000 PKR / day (7,000 / 7)
+      notes: ''
+    })
+
+    // Daily: 3 present + 1 absent = 3 * 1,500 = 4,500 PKR (450,000 paisa)
+    for (const d of ['2026-06-01', '2026-06-02', '2026-06-03']) {
+      recordAttendance(db, { employeeId: dailyEmp.id, attendanceDate: d, status: 'present', lateMinutes: 0, overtimeMinutes: 0, notes: '' })
+    }
+    recordAttendance(db, { employeeId: dailyEmp.id, attendanceDate: '2026-06-04', status: 'absent', lateMinutes: 0, overtimeMinutes: 0, notes: '' })
+
+    // Weekly: 5 present + 1 paid_leave = 6 * 1,000 = 6,000 PKR (600,000 paisa)
+    for (const d of ['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-04', '2026-06-05']) {
+      recordAttendance(db, { employeeId: weeklyEmp.id, attendanceDate: d, status: 'present', lateMinutes: 0, overtimeMinutes: 0, notes: '' })
+    }
+    recordAttendance(db, { employeeId: weeklyEmp.id, attendanceDate: '2026-06-06', status: 'paid_leave', lateMinutes: 0, overtimeMinutes: 0, notes: '' })
+
+    const draft = generatePayrollDraft(db, { periodYear: 2026, periodMonth: 6, notes: 'Daily/Weekly test' })
+    const dailyLine = draft.lines.find((l) => l.employeeId === dailyEmp.id)!
+    const weeklyLine = draft.lines.find((l) => l.employeeId === weeklyEmp.id)!
+    expect(dailyLine.payType).toBe('daily')
+    expect(dailyLine.earnedSalaryPaisa).toBe(450000)
+    expect(weeklyLine.payType).toBe('weekly')
+    expect(weeklyLine.earnedSalaryPaisa).toBe(600000)
+
+    // CSV preserves UTF-8 Urdu & English safely and handles empty rows cleanly
+    const csv = buildUtf8Csv(['Code', 'Name', 'Earned'], [[dailyEmp.employeeCode, dailyEmp.fullName, '4500.00']])
+    expect(csv.charCodeAt(0)).toBe(0xfeff) // UTF-8 BOM for Excel Urdu support
+    expect(csv).toContain('احمد دیہاڑی')
+    const emptyCsv = buildUtf8Csv(['Code', 'Name'], [])
+    expect(emptyCsv).toContain('Code')
   })
 })

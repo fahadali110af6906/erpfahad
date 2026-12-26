@@ -43,6 +43,10 @@ const empStatusFilter = ref<'all' | EmployeeStatus>('all')
 const attDate = ref(new Date().toISOString().slice(0, 10))
 const attYear = ref(new Date().getFullYear())
 const attMonth = ref(new Date().getMonth() + 1)
+const attEmpFilter = ref(0)
+const payAdvEmpFilter = ref(0)
+const payAdvFrom = ref('')
+const payAdvTo = ref('')
 
 // Settings form
 const halfDayPctInput = ref<string>('')
@@ -590,6 +594,192 @@ function exportEmployeesCsv(): void {
   )
 }
 
+function payTypeRateLabel(payType: PayType, baseSalaryPaisa: number): string {
+  const rate = formatPaisaAsPkr(baseSalaryPaisa)
+  if (payType === 'monthly') return `${rate}/mo (÷30)`
+  if (payType === 'weekly') return `${rate}/wk (÷7)`
+  return `${rate}/day`
+}
+
+const filteredMonthlySummary = computed(() => {
+  if (!attEmpFilter.value) return monthlySummary.value
+  return monthlySummary.value.filter((s) => s.employeeId === attEmpFilter.value)
+})
+
+const filteredPayments = computed(() =>
+  payments.value.filter((p) => {
+    if (payAdvEmpFilter.value && p.employeeId !== payAdvEmpFilter.value) return false
+    if (payAdvFrom.value && p.paymentDate < payAdvFrom.value) return false
+    if (payAdvTo.value && p.paymentDate > payAdvTo.value) return false
+    return true
+  })
+)
+
+function exportAttendanceCsv(): void {
+  const rows = filteredMonthlySummary.value.map((s) => {
+    const emp = employees.value.find((e) => e.id === s.employeeId)
+    return [
+      s.employeeCode,
+      s.fullName,
+      emp?.department ?? '',
+      `${s.periodYear}-${String(s.periodMonth).padStart(2, '0')}`,
+      s.presentDays,
+      s.absentDays,
+      s.halfDays,
+      s.paidLeaveDays,
+      s.unpaidLeaveDays,
+      s.lateMinutes,
+      s.overtimeMinutes,
+      s.recordedDays
+    ]
+  })
+  downloadCsv(
+    `attendance-${attYear.value}-${String(attMonth.value).padStart(2, '0')}.csv`,
+    [
+      'Employee Code',
+      'Employee Name',
+      'Department',
+      'Period',
+      'Present Days',
+      'Absent Days',
+      'Half Days',
+      'Paid Leave Days',
+      'Unpaid Leave Days',
+      'Late Minutes',
+      'Overtime Minutes',
+      'Total Recorded Days'
+    ],
+    rows
+  )
+}
+
+function exportPayrollSummaryCsv(): void {
+  if (!activeRun.value) return
+  const run = activeRun.value
+  const period = `${run.periodYear}-${String(run.periodMonth).padStart(2, '0')}`
+  const rows: Array<Array<string | number>> = run.lines.map((l) => {
+    const emp = employees.value.find((e) => e.id === l.employeeId)
+    return [
+      period,
+      run.runNo,
+      run.status.toUpperCase(),
+      l.employeeCode,
+      l.fullName,
+      emp?.department ?? '',
+      l.payType,
+      (l.baseSalaryPaisa / 100).toFixed(2),
+      (l.earnedSalaryPaisa / 100).toFixed(2),
+      (l.bonusPaisa / 100).toFixed(2),
+      (l.overtimePaisa / 100).toFixed(2),
+      ((l.deductionPaisa + l.halfDayDeductionPaisa) / 100).toFixed(2),
+      (l.advanceRecoveryPaisa / 100).toFixed(2),
+      ((l.earnedSalaryPaisa + l.bonusPaisa + l.overtimePaisa) / 100).toFixed(2),
+      (l.netPayablePaisa / 100).toFixed(2),
+      emp ? (emp.salaryPayableBalancePaisa / 100).toFixed(2) : '0.00',
+      run.approvedAt ? run.approvedAt.slice(0, 10) : ''
+    ]
+  })
+  rows.push([
+    period,
+    run.runNo,
+    `TOTAL (${run.status.toUpperCase()})`,
+    '',
+    `${run.lines.length} employees`,
+    '',
+    '',
+    '',
+    (run.totalGrossPaisa / 100).toFixed(2),
+    (run.totalBonusPaisa / 100).toFixed(2),
+    (run.totalOvertimePaisa / 100).toFixed(2),
+    (run.totalDeductionPaisa / 100).toFixed(2),
+    (run.totalAdvanceRecoveryPaisa / 100).toFixed(2),
+    ((run.totalGrossPaisa + run.totalBonusPaisa + run.totalOvertimePaisa) / 100).toFixed(2),
+    (run.totalNetPayablePaisa / 100).toFixed(2),
+    '',
+    run.approvedAt ? run.approvedAt.slice(0, 10) : ''
+  ])
+  downloadCsv(
+    `payroll-${run.runNo}-${run.status}.csv`,
+    [
+      'Period',
+      'Run Number',
+      'Status',
+      'Employee Code',
+      'Employee Name',
+      'Department',
+      'Pay Type',
+      'Rate Snapshot (PKR)',
+      'Base Earnings (PKR)',
+      'Bonus (PKR)',
+      'Overtime (PKR)',
+      'Deductions (PKR)',
+      'Advance Recovery (PKR)',
+      'Gross Salary (PKR)',
+      'Net Salary (PKR)',
+      'Current Salary Payable Balance (PKR)',
+      'Approval Date'
+    ],
+    rows
+  )
+}
+
+function exportAdvancePaymentsCsv(): void {
+  const rows = filteredPayments.value.map((p) => {
+    const emp = employees.value.find((e) => e.id === p.employeeId)
+    return [
+      p.employeeCode,
+      p.fullName,
+      p.paymentDate,
+      p.paymentNo,
+      p.paymentKind,
+      p.referenceNo || '',
+      acctName(p.financialAccountId),
+      p.paymentKind === 'advance' ? (p.amountPaisa / 100).toFixed(2) : '0.00',
+      p.paymentKind === 'salary' ? (p.amountPaisa / 100).toFixed(2) : '0.00',
+      emp ? (emp.advanceReceivableBalancePaisa / 100).toFixed(2) : '0.00',
+      emp ? (emp.salaryPayableBalancePaisa / 100).toFixed(2) : '0.00',
+      p.notes || '',
+      p.status.toUpperCase()
+    ]
+  })
+  downloadCsv(
+    `employee-advances-payments.csv`,
+    [
+      'Employee Code',
+      'Employee Name',
+      'Date',
+      'Payment No',
+      'Type',
+      'Reference',
+      'Cash/Bank Account',
+      'Advance Disbursed (PKR)',
+      'Salary Paid (PKR)',
+      'Advance Receivable Balance (PKR)',
+      'Salary Payable Balance (PKR)',
+      'Remarks',
+      'Status'
+    ],
+    rows
+  )
+}
+
+function exportSalaryHistoryCsv(): void {
+  if (!salaryTarget.value) return
+  downloadCsv(
+    `salary-history-${salaryTarget.value.employeeCode}.csv`,
+    ['Employee Code', 'Employee Name', 'Effective Date', 'Pay Type', 'Rate (PKR)', 'Reason', 'Approved By'],
+    salaryHistory.value.map((h) => [
+      salaryTarget.value!.employeeCode,
+      salaryTarget.value!.fullName,
+      h.effectiveDate,
+      h.payType,
+      (h.baseSalaryPaisa / 100).toFixed(2),
+      h.reason,
+      h.approvedByName
+    ])
+  )
+}
+
 function exportStatementCsv(): void {
   if (!statement.value) return
   downloadCsv(
@@ -733,12 +923,15 @@ onMounted(loadAll)
         <h4 style="margin:0">Monthly Summary</h4>
         <input v-model.number="attYear" type="number" class="sp-input" style="width:80px" @change="refreshAttendance" />
         <select v-model.number="attMonth" class="sp-select" @change="refreshAttendance"><option v-for="m in 12" :key="m" :value="m">Month {{ m }}</option></select>
+        <select v-model.number="attEmpFilter" class="sp-select"><option :value="0">All Employees</option><option v-for="e in employees" :key="e.id" :value="e.id">{{ e.employeeCode }} — {{ e.fullName }}</option></select>
+        <button type="button" class="sp-btn" @click="exportAttendanceCsv">Export Attendance CSV</button>
       </div>
       <div class="sp-table-wrap">
         <table class="sp-table">
           <thead><tr><th>Employee</th><th>Present</th><th>Half-Day</th><th>Absent</th><th>Paid Leave</th><th>Unpaid Leave</th><th>Late (m)</th><th>OT (m)</th></tr></thead>
           <tbody>
-            <tr v-for="s in monthlySummary" :key="s.employeeId">
+            <tr v-if="filteredMonthlySummary.length === 0"><td colspan="8" class="sp-empty">No matching attendance records.</td></tr>
+            <tr v-for="s in filteredMonthlySummary" :key="s.employeeId">
               <td class="fw">{{ s.employeeCode }} — {{ s.fullName }}</td>
               <td>{{ s.presentDays }}</td><td>{{ s.halfDays }}</td><td>{{ s.absentDays }}</td>
               <td>{{ s.paidLeaveDays }}</td><td>{{ s.unpaidLeaveDays }}</td><td>{{ s.lateMinutes }}</td><td>{{ s.overtimeMinutes }}</td>
@@ -796,15 +989,16 @@ onMounted(loadAll)
       </div>
 
       <div v-if="activeRun" class="sp-table-wrap" style="margin-top:8px">
-        <div style="padding:8px 10px;background:#f8fafc;border-bottom:1px solid #dde3ea;font-size:12px">
-          <strong>{{ activeRun.runNo }}</strong> ({{ activeRun.status }}) — {{ activeRun.lines.length }} employee(s)
+        <div style="padding:8px 10px;background:#f8fafc;border-bottom:1px solid #dde3ea;font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <span><strong>{{ activeRun.runNo }}</strong> ({{ activeRun.status.toUpperCase() }}) — {{ activeRun.lines.length }} employee(s)</span>
+          <button type="button" class="sp-btn sp-btn-sm" @click="exportPayrollSummaryCsv">Export Payroll CSV</button>
         </div>
         <table class="sp-table">
-          <thead><tr><th>Employee</th><th>Type</th><th>P/H/A</th><th class="num">Earned</th><th class="num">Half Ded.</th><th class="num">OT+Bonus</th><th class="num">Ded.</th><th class="num">Adv. Recv.</th><th class="num">Net</th><th></th></tr></thead>
+          <thead><tr><th>Employee</th><th>Rate Snapshot</th><th>P/H/A</th><th class="num">Earned</th><th class="num">Half Ded.</th><th class="num">OT+Bonus</th><th class="num">Ded.</th><th class="num">Adv. Recv.</th><th class="num">Net</th><th></th></tr></thead>
           <tbody>
             <tr v-for="l in activeRun.lines" :key="l.id">
               <td class="fw">{{ l.employeeCode }} — {{ l.fullName }}</td>
-              <td>{{ l.payType }}</td>
+              <td class="small">{{ payTypeRateLabel(l.payType, l.baseSalaryPaisa) }}</td>
               <td>{{ l.presentDays }}/{{ l.halfDays }}/{{ l.absentDays }}</td>
               <td class="num">{{ formatPaisaAsPkr(l.earnedSalaryPaisa) }}</td>
               <td class="num">{{ formatPaisaAsPkr(l.halfDayDeductionPaisa) }}</td>
@@ -837,12 +1031,19 @@ onMounted(loadAll)
         <button type="button" class="sp-btn sp-btn-primary" :disabled="busy || !paymentForm.amountPkr" @click="submitPayment">Post Payment</button>
       </div>
 
+      <div class="sp-toolbar">
+        <select v-model.number="payAdvEmpFilter" class="sp-select"><option :value="0">All Employees</option><option v-for="e in employees" :key="e.id" :value="e.id">{{ e.employeeCode }} — {{ e.fullName }}</option></select>
+        <input v-model="payAdvFrom" type="date" class="sp-input" title="From date" />
+        <input v-model="payAdvTo" type="date" class="sp-input" title="To date" />
+        <button type="button" class="sp-btn" @click="exportAdvancePaymentsCsv">Export Advances &amp; Payments CSV</button>
+      </div>
+
       <div class="sp-table-wrap">
         <table class="sp-table">
           <thead><tr><th>No.</th><th>Date</th><th>Employee</th><th>Kind</th><th>Account</th><th>Ref</th><th class="num">Amount</th><th>Status</th><th></th></tr></thead>
           <tbody>
-            <tr v-if="payments.length === 0"><td colspan="9" class="sp-empty">No employee payments yet.</td></tr>
-            <tr v-for="p in payments" :key="p.id">
+            <tr v-if="filteredPayments.length === 0"><td colspan="9" class="sp-empty">No matching employee payments.</td></tr>
+            <tr v-for="p in filteredPayments" :key="p.id">
               <td class="mono fw">{{ p.paymentNo }}</td>
               <td>{{ p.paymentDate }}</td>
               <td>{{ p.employeeCode }} — {{ p.fullName }}</td>
@@ -927,7 +1128,7 @@ onMounted(loadAll)
             <tbody><tr v-for="h in salaryHistory" :key="h.id"><td>{{ h.effectiveDate }}</td><td>{{ h.payType }}</td><td class="num fw">{{ formatPaisaAsPkr(h.baseSalaryPaisa) }}</td><td>{{ h.reason }}</td><td>{{ h.approvedByName }}</td></tr></tbody>
           </table>
         </div>
-        <div class="sp-modal-actions"><button type="button" class="sp-btn" @click="salaryTarget = null">Close</button></div>
+        <div class="sp-modal-actions"><button type="button" class="sp-btn" @click="exportSalaryHistoryCsv">Export CSV</button><button type="button" class="sp-btn" @click="salaryTarget = null">Close</button></div>
       </div>
     </div>
 
