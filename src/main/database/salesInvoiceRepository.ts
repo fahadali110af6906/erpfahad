@@ -719,12 +719,29 @@ export function reviseRejectedInvoiceDraft(
   db: Database.Database,
   rejectedInvoiceId: number
 ): SalesInvoiceRecord {
-  requirePermission('sales.invoice.draft.create', 'Revise Rejected Draft')
+  const actor = requirePermission('sales.invoice.draft.create', 'Revise Rejected Draft')
   const src = mapInvoiceRecord(db, rejectedInvoiceId)
   if (src.status !== 'rejected') {
     throw new Error('Only rejected draft invoices can be revised into a new draft.')
   }
-  return saveSalesInvoiceDraft(db, {
+  if (actor.userRole === 'salesman' && src.createdById !== actor.userId) {
+    appendAuditEvent(db, {
+      actorUserId: actor.userId,
+      actorUsername: actor.userName,
+      actorRole: actor.userRole,
+      eventType: 'sales_invoice.revise_denied',
+      targetType: 'sales_invoice',
+      targetId: String(src.id),
+      outcome: 'failure',
+      details: {
+        draftNo: src.draftNo,
+        originalCreatedById: src.createdById,
+        reason: 'salesman_not_owner_of_rejected_draft'
+      }
+    })
+    throw new Error('Salesman can only revise their own rejected draft orders.')
+  }
+  const revised = saveSalesInvoiceDraft(db, {
     revisedFromInvoiceId: src.id,
     customerId: src.customerId,
     locationId: src.locationId,
@@ -741,6 +758,21 @@ export function reviseRejectedInvoiceDraft(
       notes: l.notes
     }))
   })
+  appendAuditEvent(db, {
+    actorUserId: actor.userId,
+    actorUsername: actor.userName,
+    actorRole: actor.userRole,
+    eventType: 'sales_invoice.draft_revised',
+    targetType: 'sales_invoice',
+    targetId: String(revised.id),
+    outcome: 'success',
+    details: {
+      revisedFromInvoiceId: src.id,
+      originalDraftNo: src.draftNo,
+      newDraftNo: revised.draftNo
+    }
+  })
+  return revised
 }
 
 /**

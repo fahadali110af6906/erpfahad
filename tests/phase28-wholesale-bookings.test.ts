@@ -11,6 +11,7 @@ import {
   cancelSalesInvoiceDraft,
   listSalesInvoices,
   rejectSalesInvoiceDraft,
+  reviseRejectedInvoiceDraft,
   saveSalesInvoiceDraft
 } from '../src/main/database/salesInvoiceRepository'
 import { listLocations, postOpeningStock } from '../src/main/database/stockRepository'
@@ -370,5 +371,76 @@ describe('Phase 28 — Wholesale Orders & Booking Management', () => {
       db.prepare(`SELECT COALESCE(SUM(quantity_pairs), 0) AS s FROM stock_balances`).get() as { s: number }
     ).s
     expect(stockAfter).toBe(30) // Completely untouched
+  })
+
+  it('enforces rejected order revision ownership (Phase 28.1): Owner any, Salesman own-only, audit preserved', () => {
+    const { db, customer, d1, d2, shopId } = setup()
+
+    // Salesman A creates a multi-line draft
+    setSessionUserForTesting(SALESMAN_A, { permissions: DEFAULT_SALESMAN_PERMISSIONS })
+    const draftA = saveSalesInvoiceDraft(db, {
+      customerId: customer.id,
+      locationId: shopId,
+      invoiceDate: '2026-04-16',
+      invoiceDiscountPkr: 0,
+      notes: 'Preserve this note',
+      lines: [
+        { designId: d1.id, colorId: d1.colors[0].id, packingType: '12-pair', packetCount: 1, unitRatePkr: 1000, lineDiscountPkr: 0, notes: 'Line A' },
+        { designId: d2.id, colorId: d2.colors[0].id, packingType: '6-pair', packetCount: 1, unitRatePkr: 800, lineDiscountPkr: 0, notes: 'Line B' }
+      ]
+    })
+
+    // Owner rejects Salesman A's draft
+    setSessionUserForTesting(OWNER)
+    const rejected = rejectSalesInvoiceDraft(db, { invoiceId: draftA.id, reason: 'Price review needed' })
+    expect(rejected.status).toBe('rejected')
+
+    // Salesman B MUST NOT be able to revise Salesman A's rejected order
+    setSessionUserForTesting(SALESMAN_B, { permissions: DEFAULT_SALESMAN_PERMISSIONS })
+    expect(() => reviseRejectedInvoiceDraft(db, rejected.id)).toThrow(/own rejected draft/i)
+
+    const deniedAudit = db
+      .prepare(`SELECT event_type, outcome FROM auth_audit_logs WHERE target_id = ? AND event_type = 'sales_invoice.revise_denied'`)
+      .all(String(rejected.id)) as Array<{ event_type: string; outcome: string }>
+    expect(deniedAudit).toHaveLength(1)
+    expect(deniedAudit[0].outcome).toBe('failure')
+
+    // Salesman A CAN revise their own rejected order
+    setSessionUserForTesting(SALESMAN_A, { permissions: DEFAULT_SALESMAN_PERMISSIONS })
+    const revisedByA = reviseRejectedInvoiceDraft(db, rejected.id)
+    expect(revisedByA.status).toBe('draft')
+    expect(revisedByA.draftNo).not.toBe(rejected.draftNo)
+    expect(revisedByA.draftNo).toMatch(/^DRF-/)
+    expect(revisedByA.invoiceNo).toBeNull()
+    expect(revisedByA.revisedFromInvoiceId).toBe(rejected.id)
+    expect(revisedByA.notes).toBe('Preserve this note')
+    expect(revisedByA.lines).toHaveLength(2)
+    expect(revisedByA.lines[0].packetCount).toBe(1)
+    expect(revisedByA.lines[0].unitRatePaisa).toBe(100000)
+    expect(revisedByA.lines[0].notes).toBe('Line A')
+    expect(revisedByA.lines[1].packetCount).toBe(1)
+    expect(revisedByA.lines[1].unitRatePaisa).toBe(80000)
+    expect(revisedByA.lines[1].notes).toBe('Line B')
+
+    const revisedAudit = db
+      .prepare(`SELECT event_type, outcome FROM auth_audit_logs WHERE target_id = ? AND event_type = 'sales_invoice.draft_revised'`)
+      .all(String(revisedByA.id)) as Array<{ event_type: string; outcome: string }>
+    expect(revisedAudit).toHaveLength(1)
+    expect(revisedAudit[0].outcome).toBe('success')
+
+    // Owner CAN revise ANY rejected order (including Salesman A's)
+    setSessionUserForTesting(OWNER)
+    const revisedByOwner = reviseRejectedInvoiceDraft(db, rejected.id)
+    expect(revisedByOwner.status).toBe('draft')
+    expect(revisedByOwner.draftNo).not.toBe(rejected.draftNo)
+    expect(revisedByOwner.draftNo).not.toBe(revisedByA.draftNo)
+    expect(revisedByOwner.revisedFromInvoiceId).toBe(rejected.id)
+
+    // Original rejected record remains permanently intact & unchanged
+    const originalAfter = listSalesInvoices(db, { status: 'rejected' }).find((r) => r.id === rejected.id)!
+    expect(originalAfter.status).toBe('rejected')
+    expect(originalAfter.rejectionReason).toBe('Price review needed')
+    expect(originalAfter.invoiceNo).toBeNull()
+    expect(originalAfter.lines).toHaveLength(2)
   })
 })

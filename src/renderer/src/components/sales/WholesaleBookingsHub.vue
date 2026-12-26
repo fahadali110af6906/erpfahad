@@ -300,6 +300,12 @@ function canEditOrCancel(row: SalesInvoiceRecord): boolean {
   return row.createdById === authStore.session?.userId
 }
 
+function canReviseRejected(row: SalesInvoiceRecord): boolean {
+  if (row.status !== 'rejected') return false
+  if (authStore.isOwner) return true
+  return row.createdById === authStore.session?.userId
+}
+
 function editDraft(row: SalesInvoiceRecord): void {
   if (!canEditOrCancel(row)) {
     notice.value = { type: 'error', text: 'You can only edit your own draft orders.' }
@@ -486,6 +492,11 @@ async function confirmCancel(): Promise<void> {
 }
 
 async function reviseRejected(id: number): Promise<void> {
+  const target = bookings.value.find((b) => b.id === id)
+  if (target && !canReviseRejected(target)) {
+    notice.value = { type: 'error', text: 'You can only revise your own rejected draft orders.' }
+    return
+  }
   busy.value = true
   notice.value = null
   try {
@@ -671,7 +682,7 @@ onMounted(loadAll)
                     Cancel
                   </button>
                   <button
-                    v-if="b.status === 'rejected'"
+                    v-if="canReviseRejected(b)"
                     type="button"
                     class="wb-btn wb-btn-sm wb-btn-primary"
                     @click="reviseRejected(b.id)"

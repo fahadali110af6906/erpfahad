@@ -263,7 +263,14 @@ onMounted(() => {
             </td>
             <td>
               <button type="button" class="si-btn sm" @click="exportPdf(inv.id)">PDF</button>
-              <button v-if="inv.status === 'rejected'" type="button" class="si-btn sm" @click="reviseRejected(inv.id)">Revise Draft</button>
+              <button
+                v-if="inv.status === 'rejected' && (authStore.isOwner || inv.createdById === authStore.session?.userId)"
+                type="button"
+                class="si-btn sm"
+                @click="reviseRejected(inv.id)"
+              >
+                Revise Draft
+              </button>
               <button v-if="inv.status === 'approved' && authStore.isOwner" type="button" class="si-btn danger sm" @click="reverseTarget = inv">Pre-Handover Reversal</button>
             </td>
           </tr>
