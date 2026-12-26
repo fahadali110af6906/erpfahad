@@ -26,6 +26,10 @@ async function triggerItem(item: MenuItemDef): Promise<void> {
       store.showNotice('Access Restricted: Backup & Restore requires Owner permission.')
       return
     }
+    if (item.targetModule === 'system-settings' && item.targetSubTab === 'print' && !authStore.isOwner) {
+      store.showNotice('Access Restricted: Print Setup requires Owner permission.')
+      return
+    }
     store.navigateTo(item.targetModule, item.targetSubTab)
   } else if (item.action === 'toggle-rtl') {
     store.toggleDirection()

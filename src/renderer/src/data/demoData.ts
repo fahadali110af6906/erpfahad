@@ -239,7 +239,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     items: [
       { label: 'Dashboard Home', action: 'navigate', targetModule: 'dashboard' },
       { label: 'Backup & Restore', action: 'navigate', targetModule: 'system-settings', targetSubTab: 'backup' },
-      { label: 'Print Setup (Planned)', action: 'disabled', disabledReason: 'Dedicated print setup planned later' }
+      { label: 'Print Setup', action: 'navigate', targetModule: 'system-settings', targetSubTab: 'print' }
     ]
   },
   {

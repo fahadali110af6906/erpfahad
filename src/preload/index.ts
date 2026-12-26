@@ -292,6 +292,14 @@ const api: AfErpApi = {
     reversePayment: (input) => ipcRenderer.invoke('staff:payment-reverse', input),
     listPayments: (employeeId) => ipcRenderer.invoke('staff:payments-list', employeeId),
     getStatement: (employeeId) => ipcRenderer.invoke('staff:statement', employeeId)
+  },
+  print: {
+    getSettings: () => ipcRenderer.invoke('print:get-settings'),
+    saveSettings: (input) => ipcRenderer.invoke('print:save-settings', input),
+    resetSettings: () => ipcRenderer.invoke('print:reset-settings'),
+    listPrinters: () => ipcRenderer.invoke('print:list-printers'),
+    getPreviewHtml: (override) => ipcRenderer.invoke('print:preview-html', override),
+    printTestPage: (silent) => ipcRenderer.invoke('print:test-print', silent)
   }
 }
 

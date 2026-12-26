@@ -223,6 +223,15 @@ import {
   CreateDeliveryPersonInputSchema,
   TransitionDeliveryStatusInputSchema
 } from '../shared/delivery'
+import {
+  buildSamplePreviewHtml,
+  getPrintSettings,
+  listSystemPrinters,
+  printHtmlDocument,
+  resetPrintSettings,
+  savePrintSettings
+} from './services/printService'
+import { PrintSettingsInputSchema } from '../shared/print'
 import { getErpExecutiveAnalytics } from './database/reportsRepository'
 import {
   adjustPayrollDraftLine,
@@ -944,7 +953,7 @@ function registerIpcHandlers(): void {
       requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
       const filter = CustomerLedgerFilterSchema.parse(rawFilter ?? {})
       const stmt = getCustomerStatement(getDatabase(), filter)
-      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt) }
+      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt, getPrintSettings(dataDirectory)) }
     } catch (err) {
       return formatError(err)
     }
@@ -1043,7 +1052,7 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
       const inv = getSalesInvoiceById(getDatabase(), Number(rawId))
-      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv) }
+      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv, getPrintSettings(dataDirectory)) }
     } catch (err) {
       return formatError(err)
     }
@@ -1791,6 +1800,66 @@ function registerIpcHandlers(): void {
         ok: true,
         data: getErpExecutiveAnalytics(getDatabase(), ReportDateRangeSchema.parse(rawRange ?? {}))
       }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 30.1 — Print Setup & Printing Management
+  ipcMain.handle('print:get-settings', () => {
+    try {
+      requireAuthenticated('View Print Setup Settings')
+      return { ok: true, data: getPrintSettings(dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:save-settings', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Save Print Setup Settings')
+      return {
+        ok: true,
+        data: savePrintSettings(dataDirectory, getDatabase(), PrintSettingsInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:reset-settings', () => {
+    try {
+      requireOwner('Reset Print Setup Settings')
+      return { ok: true, data: resetPrintSettings(dataDirectory, getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:list-printers', async () => {
+    try {
+      requireOwner('List Installed Printers')
+      return { ok: true, data: await listSystemPrinters(mainWindow) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:preview-html', (_event, rawOverride?: unknown) => {
+    try {
+      requireOwner('Preview Print Setup')
+      const base = getPrintSettings(dataDirectory)
+      const settings = rawOverride
+        ? { ...base, ...PrintSettingsInputSchema.parse(rawOverride) }
+        : base
+      return { ok: true, data: buildSamplePreviewHtml(settings) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:test-print', async (_event, rawSilent?: unknown) => {
+    try {
+      requireOwner('Print Test Page')
+      const settings = getPrintSettings(dataDirectory)
+      const html = buildSamplePreviewHtml(settings)
+      const result = await printHtmlDocument(html, settings, { silent: Boolean(rawSilent) })
+      return { ok: result.printed, data: result, error: result.error }
     } catch (err) {
       return formatError(err)
     }

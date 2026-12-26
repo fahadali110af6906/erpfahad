@@ -639,6 +639,17 @@ export interface StaffPayrollBridgeApi {
   getStatement: (employeeId: number) => Promise<CatalogApiResult<EmployeeStatementResult>>
 }
 
+import type { PrinterInfoDto, PrintSettingsDto, PrintSettingsInput } from '../shared/print'
+
+export interface PrintBridgeApi {
+  getSettings: () => Promise<CatalogApiResult<PrintSettingsDto>>
+  saveSettings: (input: PrintSettingsInput) => Promise<CatalogApiResult<PrintSettingsDto>>
+  resetSettings: () => Promise<CatalogApiResult<PrintSettingsDto>>
+  listPrinters: () => Promise<CatalogApiResult<PrinterInfoDto[]>>
+  getPreviewHtml: (override?: PrintSettingsInput) => Promise<CatalogApiResult<string>>
+  printTestPage: (silent?: boolean) => Promise<CatalogApiResult<{ printed: boolean; cancelled: boolean; error?: string }>>
+}
+
 export interface AfErpApi {
   minimizeWindow: () => Promise<void>
   toggleMaximizeWindow: () => Promise<boolean>
@@ -668,6 +679,7 @@ export interface AfErpApi {
   delivery: DeliveryBridgeApi
   reports: ReportsBridgeApi
   staffPayroll: StaffPayrollBridgeApi
+  print: PrintBridgeApi
 }
 
 declare global {

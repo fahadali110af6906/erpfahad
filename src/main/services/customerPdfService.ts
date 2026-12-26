@@ -2,6 +2,7 @@ import { BrowserWindow, dialog } from 'electron'
 import { writeFileSync } from 'fs'
 import type { CustomerStatementResult } from '../../shared/customers'
 import { formatPaisaAsPkr } from '../../shared/factoryLedger'
+import { buildPrintPageCss, DEFAULT_PRINT_SETTINGS, type PrintSettingsDto } from '../../shared/print'
 import type { SalesInvoiceRecord } from '../../shared/salesInvoices'
 import { requirePermission } from './authSession'
 
@@ -14,8 +15,19 @@ function esc(value: string | number | null | undefined): string {
     .replace(/'/g, '&#39;')
 }
 
-export function buildSalesInvoiceHtml(inv: SalesInvoiceRecord): string {
+export function buildSalesInvoiceHtml(
+  inv: SalesInvoiceRecord,
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS
+): string {
   const titleNo = inv.invoiceNo || inv.draftNo
+  const pageCss = buildPrintPageCss(printSettings)
+  const contact = [printSettings.businessPhone, printSettings.businessAddress].filter(Boolean).join(' | ')
+  const headerBanner = printSettings.headerText
+    ? `<div style="background:#f1f5f9;padding:4px 8px;margin-bottom:8px;font-size:10px;border-left:3px solid #1e3a5f">${esc(printSettings.headerText)}</div>`
+    : ''
+  const footerLine = printSettings.footerText
+    ? `<div style="margin-top:14px;padding-top:6px;border-top:1px solid #cbd5e1;font-size:9px;color:#64748b;text-align:center">${esc(printSettings.footerText)}</div>`
+    : ''
   const watermark =
     inv.status === 'draft'
       ? '<div class="wm">DRAFT — NOT POSTED</div>'
@@ -42,7 +54,7 @@ export function buildSalesInvoiceHtml(inv: SalesInvoiceRecord): string {
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><title>Invoice ${esc(titleNo)}</title>
 <style>
-  @page { size: A4 portrait; margin: 14mm; }
+  ${pageCss}
   body { font-family:'Segoe UI',Arial,sans-serif; color:#1e293b; font-size:11px; margin:0; position:relative; }
   .wm { text-align:center; font-size:16px; font-weight:800; color:#b91c1c; border:2px dashed #b91c1c; padding:6px; margin-bottom:10px; }
   .hdr { display:flex; justify-content:space-between; border-bottom:2px solid #1e3a5f; padding-bottom:8px; margin-bottom:12px; }
@@ -53,9 +65,10 @@ export function buildSalesInvoiceHtml(inv: SalesInvoiceRecord): string {
   .num { text-align:right; white-space:nowrap; }
   .totals { margin-top:12px; text-align:right; font-size:12px; }
 </style></head><body>
+  ${headerBanner}
   ${watermark}
   <div class="hdr">
-    <div><h1>AF Shoes ERP v6.0 — Sales Invoice</h1><p><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode)})</p></div>
+    <div><h1>${esc(printSettings.businessName)} — Sales Invoice</h1>${contact ? `<p style="margin:2px 0;color:#475569;font-size:10px">${esc(contact)}</p>` : ''}<p><strong>${esc(inv.customerName)}</strong> (${esc(inv.customerCode)})</p></div>
     <div style="text-align:right"><p><strong>No:</strong> ${esc(titleNo)} (${esc(inv.status.toUpperCase())})</p><p><strong>Date:</strong> ${esc(inv.invoiceDate)} | <strong>Location:</strong> ${esc(inv.locationCode)}</p></div>
   </div>
   <table>
@@ -67,10 +80,18 @@ export function buildSalesInvoiceHtml(inv: SalesInvoiceRecord): string {
     <p>Line Discounts: ${esc(formatPaisaAsPkr(inv.lineDiscountTotalPaisa))} | Invoice Discount: ${esc(formatPaisaAsPkr(inv.invoiceDiscountPaisa))}</p>
     <p style="font-size:14px;"><strong>Net Total: ${esc(formatPaisaAsPkr(inv.netTotalPaisa))}</strong></p>
   </div>
+  ${footerLine}
 </body></html>`
 }
 
-export function buildCustomerStatementHtml(stmt: CustomerStatementResult): string {
+export function buildCustomerStatementHtml(
+  stmt: CustomerStatementResult,
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS
+): string {
+  const pageCss = buildPrintPageCss(printSettings, 'landscape')
+  const footerLine = printSettings.footerText
+    ? `<div style="margin-top:10px;padding-top:5px;border-top:1px solid #cbd5e1;font-size:9px;color:#64748b;text-align:center">${esc(printSettings.footerText)}</div>`
+    : ''
   const rows = stmt.rows
     .map(
       (r) => `<tr>
@@ -88,7 +109,7 @@ export function buildCustomerStatementHtml(stmt: CustomerStatementResult): strin
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><title>Statement ${esc(stmt.customer.customerCode)}</title>
 <style>
-  @page { size: A4 landscape; margin: 12mm; }
+  ${pageCss}
   body { font-family:'Segoe UI',Arial,sans-serif; color:#1e293b; font-size:10px; margin:0; }
   .hdr { display:flex; justify-content:space-between; border-bottom:2px solid #1e3a5f; padding-bottom:6px; margin-bottom:10px; }
   h1 { margin:0; font-size:15px; color:#1e3a5f; }
@@ -99,7 +120,7 @@ export function buildCustomerStatementHtml(stmt: CustomerStatementResult): strin
   .legend { margin-top:8px; font-size:9px; color:#475569; }
 </style></head><body>
   <div class="hdr">
-    <div><h1>AF Shoes ERP v6.0 — Customer Account Statement</h1><p><strong>${esc(stmt.customer.name)}</strong> (${esc(stmt.customer.customerCode)})</p></div>
+    <div><h1>${esc(printSettings.businessName)} — Customer Account Statement</h1><p><strong>${esc(stmt.customer.name)}</strong> (${esc(stmt.customer.customerCode)})</p></div>
     <div style="text-align:right"><p><strong>Closing Balance:</strong> ${esc(formatPaisaAsPkr(stmt.closingBalancePaisa))} ${stmt.closingBalancePaisa >= 0 ? 'DR' : 'CR'}</p></div>
   </div>
   <table>
@@ -107,6 +128,7 @@ export function buildCustomerStatementHtml(stmt: CustomerStatementResult): strin
     <tbody>${rows}</tbody>
   </table>
   <p class="legend"><strong>DR</strong> — قابلِ وصول رقم (Customer owes the business) | <strong>CR</strong> — کسٹمر کے کھاتے میں کریڈٹ (Credit balance in customer's account)</p>
+  ${footerLine}
 </body></html>`
 }
 
@@ -145,18 +167,20 @@ async function saveHtmlAsPdf(
 
 export async function exportSalesInvoicePdf(
   parentWindow: BrowserWindow | null,
-  inv: SalesInvoiceRecord
+  inv: SalesInvoiceRecord,
+  printSettings?: PrintSettingsDto
 ): Promise<{ saved: boolean; filePath?: string }> {
   requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
   const safe = (inv.invoiceNo || inv.draftNo).replace(/[^a-zA-Z0-9_-]/g, '')
-  return saveHtmlAsPdf(parentWindow, `Sales-Invoice-${safe}.pdf`, 'Export Sales Invoice PDF', buildSalesInvoiceHtml(inv))
+  return saveHtmlAsPdf(parentWindow, `Sales-Invoice-${safe}.pdf`, 'Export Sales Invoice PDF', buildSalesInvoiceHtml(inv, printSettings))
 }
 
 export async function exportCustomerStatementPdf(
   parentWindow: BrowserWindow | null,
-  stmt: CustomerStatementResult
+  stmt: CustomerStatementResult,
+  printSettings?: PrintSettingsDto
 ): Promise<{ saved: boolean; filePath?: string }> {
   requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
   const safe = stmt.customer.customerCode.replace(/[^a-zA-Z0-9_-]/g, '')
-  return saveHtmlAsPdf(parentWindow, `Customer-Statement-${safe}.pdf`, 'Export Customer Statement PDF', buildCustomerStatementHtml(stmt))
+  return saveHtmlAsPdf(parentWindow, `Customer-Statement-${safe}.pdf`, 'Export Customer Statement PDF', buildCustomerStatementHtml(stmt, printSettings))
 }
