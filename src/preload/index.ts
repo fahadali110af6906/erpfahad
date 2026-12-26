@@ -279,6 +279,7 @@ const api: AfErpApi = {
     changeSalary: (input) => ipcRenderer.invoke('staff:salary-change', input),
     getSalaryHistory: (employeeId) => ipcRenderer.invoke('staff:salary-history', employeeId),
     recordAttendance: (input) => ipcRenderer.invoke('attendance:record', input),
+    updateAttendance: (input) => ipcRenderer.invoke('attendance:update', input),
     listAttendanceByDate: (date) => ipcRenderer.invoke('attendance:list-by-date', date),
     getMonthlyAttendanceSummary: (year, month) =>
       ipcRenderer.invoke('attendance:monthly-summary', year, month),

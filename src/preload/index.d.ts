@@ -606,6 +606,7 @@ import type {
   ReversePayrollRunInput,
   SetEmployeeStatusInput,
   StaffPayrollSettingsDto,
+  UpdateAttendanceInput,
   UpdateEmployeeInput,
   UpdateStaffPayrollSettingsInput
 } from '../shared/staffPayroll'
@@ -624,6 +625,7 @@ export interface StaffPayrollBridgeApi {
   changeSalary: (input: ChangeEmployeeSalaryInput) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord>>
   getSalaryHistory: (employeeId: number) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord[]>>
   recordAttendance: (input: RecordAttendanceInput) => Promise<CatalogApiResult<EmployeeAttendanceRecord>>
+  updateAttendance: (input: UpdateAttendanceInput) => Promise<CatalogApiResult<EmployeeAttendanceRecord>>
   listAttendanceByDate: (date: string) => Promise<CatalogApiResult<EmployeeAttendanceRecord[]>>
   getMonthlyAttendanceSummary: (year: number, month: number) => Promise<CatalogApiResult<MonthlyAttendanceSummary[]>>
   listPayrollRuns: () => Promise<CatalogApiResult<PayrollRunRecord[]>>

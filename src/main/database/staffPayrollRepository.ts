@@ -10,6 +10,7 @@ import {
   ReverseEmployeePaymentInputSchema,
   ReversePayrollRunInputSchema,
   SetEmployeeStatusInputSchema,
+  UpdateAttendanceInputSchema,
   UpdateEmployeeInputSchema,
   UpdateStaffPayrollSettingsSchema,
   type AdjustPayrollDraftLineInput,
@@ -33,6 +34,7 @@ import {
   type ReversePayrollRunInput,
   type SetEmployeeStatusInput,
   type StaffPayrollSettingsDto,
+  type UpdateAttendanceInput,
   type UpdateEmployeeInput,
   type UpdateStaffPayrollSettingsInput
 } from '../../shared/staffPayroll'
@@ -604,6 +606,100 @@ export function recordAttendance(
   }
 }
 
+export function updateAttendance(
+  db: Database.Database,
+  rawInput: UpdateAttendanceInput
+): EmployeeAttendanceRecord {
+  const actor = requireOwnerRole('Correct Employee Attendance')
+  const input = UpdateAttendanceInputSchema.parse(rawInput)
+  const now = new Date().toISOString()
+
+  let empId = 0
+  let attDate = ''
+  const tx = db.transaction(() => {
+    const existing = db
+      .prepare(`SELECT * FROM employee_attendance WHERE id = ?`)
+      .get(input.id) as Record<string, unknown> | undefined
+    if (!existing) throw new Error(`Attendance record #${input.id} not found.`)
+
+    empId = Number(existing.employee_id)
+    attDate = String(existing.attendance_date)
+
+    const [yr, mo] = attDate.split('-').map(Number)
+    const approvedRun = db
+      .prepare(
+        `SELECT r.run_no FROM payroll_runs r
+         JOIN payroll_run_lines l ON l.payroll_run_id = r.id
+         WHERE r.period_year = ? AND r.period_month = ? AND r.status = 'approved' AND l.employee_id = ?`
+      )
+      .get(yr, mo, empId) as { run_no: string } | undefined
+    if (approvedRun) {
+      throw new Error(
+        `Attendance for ${attDate} is locked by approved payroll run ${approvedRun.run_no}. Reverse the payroll run first.`
+      )
+    }
+
+    db.prepare(
+      `UPDATE employee_attendance
+       SET status = ?, late_minutes = ?, overtime_minutes = ?, notes = ?,
+           recorded_by_id = ?, recorded_by_name = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(
+      input.status,
+      input.lateMinutes,
+      input.overtimeMinutes,
+      input.notes,
+      actor.userId,
+      actor.userName,
+      now,
+      input.id
+    )
+
+    appendAuditEvent(db, {
+      actorUserId: actor.userId,
+      actorUsername: actor.userName,
+      actorRole: actor.userRole,
+      eventType: 'attendance.corrected',
+      targetType: 'employee_attendance',
+      targetId: String(input.id),
+      outcome: 'success',
+      details: {
+        employeeId: empId,
+        attendanceDate: attDate,
+        reason: input.reason,
+        previous: {
+          status: String(existing.status),
+          lateMinutes: Number(existing.late_minutes),
+          overtimeMinutes: Number(existing.overtime_minutes),
+          notes: String(existing.notes ?? '')
+        },
+        updated: {
+          status: input.status,
+          lateMinutes: input.lateMinutes,
+          overtimeMinutes: input.overtimeMinutes,
+          notes: input.notes
+        }
+      }
+    })
+  })
+  tx.immediate()
+
+  const r = db
+    .prepare(`SELECT * FROM employee_attendance WHERE id = ?`)
+    .get(input.id) as Record<string, unknown>
+  return {
+    id: Number(r.id),
+    employeeId: Number(r.employee_id),
+    attendanceDate: String(r.attendance_date),
+    status: r.status as EmployeeAttendanceRecord['status'],
+    lateMinutes: Number(r.late_minutes),
+    overtimeMinutes: Number(r.overtime_minutes),
+    notes: String(r.notes ?? ''),
+    recordedByName: String(r.recorded_by_name),
+    updatedAt: String(r.updated_at)
+  }
+}
+
 export function listAttendanceByDate(
   db: Database.Database,
   date: string
@@ -678,6 +774,54 @@ function computeDailyRatePaisa(payType: PayType, baseSalaryPaisa: number): numbe
   if (payType === 'monthly') return Math.round(baseSalaryPaisa / MONTHLY_DIVISOR)
   if (payType === 'weekly') return Math.round(baseSalaryPaisa / 7)
   return baseSalaryPaisa
+}
+
+function computeMonthlyProratedBasePaisa(
+  db: Database.Database,
+  employeeId: number,
+  periodYear: number,
+  periodMonth: number,
+  fallbackBasePaisa: number
+): number {
+  const { start, end } = periodBounds(periodYear, periodMonth)
+  const changesInMonth = db
+    .prepare(
+      `SELECT effective_date, pay_type, base_salary_paisa
+       FROM employee_salary_history
+       WHERE employee_id = ? AND effective_date > ? AND effective_date <= ?
+       ORDER BY effective_date ASC, id ASC`
+    )
+    .all(employeeId, start, end) as Array<{
+    effective_date: string
+    pay_type: PayType
+    base_salary_paisa: number
+  }>
+
+  if (changesInMonth.length === 0) return fallbackBasePaisa
+
+  // Build effective segments across the fixed 30-day payroll month
+  // Example: change on 16th => days 1..15 (15 days) at old rate, days 16..30 (15 days) at new rate
+  const startSal = getEffectiveSalaryForDate(db, employeeId, start)
+  const segments: Array<{ startDay: number; ratePaisa: number }> = [
+    { startDay: 1, ratePaisa: startSal.baseSalaryPaisa }
+  ]
+  for (const c of changesInMonth) {
+    if (c.pay_type !== 'monthly') continue
+    const day = Number(c.effective_date.slice(8, 10))
+    if (day >= 2 && day <= MONTHLY_DIVISOR) {
+      segments.push({ startDay: day, ratePaisa: c.base_salary_paisa })
+    }
+  }
+  if (segments.length === 1) return fallbackBasePaisa
+
+  let total = 0
+  for (let i = 0; i < segments.length; i++) {
+    const segStart = segments[i].startDay
+    const segEnd = i + 1 < segments.length ? segments[i + 1].startDay - 1 : MONTHLY_DIVISOR
+    const days = Math.max(0, segEnd - segStart + 1)
+    total += Math.round((segments[i].ratePaisa * days) / MONTHLY_DIVISOR)
+  }
+  return total
 }
 
 function recalcRunTotals(db: Database.Database, runId: number): void {
@@ -891,8 +1035,15 @@ export function generatePayrollDraft(
       const dailyRate = computeDailyRatePaisa(sal.payType, sal.baseSalaryPaisa)
       let earnedSalaryPaisa = 0
       if (sal.payType === 'monthly') {
+        const proratedMonthly = computeMonthlyProratedBasePaisa(
+          db,
+          emp.id,
+          input.periodYear,
+          input.periodMonth,
+          sal.baseSalaryPaisa
+        )
         const unpaidDays = absentDays + unpaidLeaveDays
-        earnedSalaryPaisa = Math.max(0, sal.baseSalaryPaisa - unpaidDays * dailyRate)
+        earnedSalaryPaisa = Math.max(0, proratedMonthly - unpaidDays * dailyRate)
       } else if (sal.payType === 'daily') {
         earnedSalaryPaisa = (presentDays + paidLeaveDays + halfDays) * dailyRate
       } else {
@@ -1289,10 +1440,58 @@ export function recordEmployeePayment(
   const actor = requireOwnerRole('Record Employee Payment')
   const input = RecordEmployeePaymentInputSchema.parse(rawInput)
   const amountPaisa = realPkrToPaisaStrict(input.amountPkr, 'payment amount')
+  const normalizedRef = input.referenceNo.trim().toUpperCase()
+  const empLedgerKey = input.idempotencyKey
+    ? `emp_payment_req:${input.idempotencyKey}`
+    : null
   const now = new Date().toISOString()
 
   let paymentId = 0
+  let returnedExisting = false
   const tx = db.transaction(() => {
+    // 1. Idempotency check (DB-backed via employee_ledger_entries.idempotency_key UNIQUE)
+    if (empLedgerKey) {
+      const existingLedger = db
+        .prepare(`SELECT source_id FROM employee_ledger_entries WHERE idempotency_key = ?`)
+        .get(empLedgerKey) as { source_id: number } | undefined
+      if (existingLedger) {
+        const existingPay = db
+          .prepare(`SELECT * FROM employee_payments WHERE id = ?`)
+          .get(existingLedger.source_id) as Record<string, unknown> | undefined
+        if (existingPay) {
+          const sameDetails =
+            Number(existingPay.employee_id) === input.employeeId &&
+            String(existingPay.payment_kind) === input.paymentKind &&
+            Number(existingPay.amount_paisa) === amountPaisa &&
+            Number(existingPay.financial_account_id) === input.financialAccountId &&
+            String(existingPay.payment_date) === input.paymentDate
+          if (!sameDetails) {
+            throw new Error(
+              'Idempotency key was already used with different payment details.'
+            )
+          }
+          paymentId = Number(existingPay.id)
+          returnedExisting = true
+          return
+        }
+      }
+    }
+
+    // 2. Duplicate normalized non-empty reference check among posted payments
+    if (normalizedRef.length > 0) {
+      const dupRef = db
+        .prepare(
+          `SELECT payment_no FROM employee_payments
+           WHERE UPPER(TRIM(reference_no)) = ? AND status = 'posted' LIMIT 1`
+        )
+        .get(normalizedRef) as { payment_no: string } | undefined
+      if (dupRef) {
+        throw new Error(
+          `Duplicate payment reference "${normalizedRef}" is already used by posted payment ${dupRef.payment_no}.`
+        )
+      }
+    }
+
     const emp = db
       .prepare(`SELECT id, employee_code, full_name FROM employees WHERE id = ?`)
       .get(input.employeeId) as { id: number; employee_code: string; full_name: string } | undefined
@@ -1350,7 +1549,7 @@ export function recordEmployeePayment(
         input.paymentDate,
         amountPaisa,
         acct.id,
-        input.referenceNo,
+        normalizedRef,
         input.notes,
         actor.userId,
         actor.userName,
@@ -1382,7 +1581,7 @@ export function recordEmployeePayment(
 
     // Explicit two-bucket employee sub-ledger entry
     const empLedgerId = insertEmployeeLedgerEntry(db, {
-      idempotencyKey: `emp_payment:${paymentId}`,
+      idempotencyKey: empLedgerKey ?? `emp_payment:${paymentId}`,
       employeeId: input.employeeId,
       entryDate: input.paymentDate,
       bucket: input.paymentKind === 'salary' ? 'salary_payable' : 'advance_receivable',
@@ -1417,6 +1616,7 @@ export function recordEmployeePayment(
   })
   tx.immediate()
 
+  void returnedExisting
   return getEmployeePaymentById(db, paymentId)
 }
 

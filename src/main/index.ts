@@ -243,6 +243,7 @@ import {
   reverseEmployeePayment,
   reversePayrollRun,
   setEmployeeStatus,
+  updateAttendance,
   updateEmployee,
   updateStaffPayrollSettings
 } from './database/staffPayrollRepository'
@@ -256,6 +257,7 @@ import {
   ReverseEmployeePaymentInputSchema,
   ReversePayrollRunInputSchema,
   SetEmployeeStatusInputSchema,
+  UpdateAttendanceInputSchema,
   UpdateEmployeeInputSchema,
   UpdateStaffPayrollSettingsSchema
 } from '../shared/staffPayroll'
@@ -1863,6 +1865,14 @@ function registerIpcHandlers(): void {
     try {
       requireOwner('Record Employee Attendance')
       return { ok: true, data: recordAttendance(getDatabase(), RecordAttendanceInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Correct Employee Attendance')
+      return { ok: true, data: updateAttendance(getDatabase(), UpdateAttendanceInputSchema.parse(rawInput ?? {})) }
     } catch (err) {
       return formatError(err)
     }

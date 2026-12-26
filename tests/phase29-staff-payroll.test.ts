@@ -24,6 +24,7 @@ import {
   reverseEmployeePayment,
   reversePayrollRun,
   setEmployeeStatus,
+  updateAttendance,
   updateStaffPayrollSettings
 } from '../src/main/database/staffPayrollRepository'
 import { setSessionUserForTesting } from '../src/main/services/authSession'
@@ -368,5 +369,132 @@ describe('Phase 29.1 — Staff & Payroll Foundation', () => {
         notes: ''
       })
     ).toThrow(/Owner/i)
+  })
+
+  it('prorates mid-month salary change with fixed 30-day divisor, audits attendance correction, and enforces payment idempotency & duplicate ref', () => {
+    const { db, cashMain } = setup()
+    const emp = createEmployee(db, {
+      fullName: 'Salman Raza',
+      cnic: '',
+      phone: '',
+      address: '',
+      designation: 'Salesman',
+      department: 'shop',
+      joiningDate: '2026-01-01',
+      payType: 'monthly',
+      baseSalaryPkr: 30000,
+      notes: ''
+    })
+
+    // Mid-month change effective 16th: days 1-15 @ 30k + days 16-30 @ 36k = 33,000 PKR (3,300,000 paisa)
+    changeEmployeeSalary(db, {
+      employeeId: emp.id,
+      effectiveDate: '2026-04-16',
+      payType: 'monthly',
+      baseSalaryPkr: 36000,
+      reason: 'Mid-month promotion'
+    })
+    const draft = generatePayrollDraft(db, { periodYear: 2026, periodMonth: 4, notes: 'Mid-month test' })
+    expect(draft.lines[0].earnedSalaryPaisa).toBe(3300000)
+
+    // Attendance correction with reason & audit event (in unlocked May 2026)
+    const att = recordAttendance(db, {
+      employeeId: emp.id,
+      attendanceDate: '2026-05-02',
+      status: 'absent',
+      lateMinutes: 0,
+      overtimeMinutes: 0,
+      notes: 'Marked wrong'
+    })
+    const corrected = updateAttendance(db, {
+      id: att.id,
+      status: 'present',
+      lateMinutes: 15,
+      overtimeMinutes: 30,
+      notes: 'Verified present',
+      reason: 'CCTV verified arrival'
+    })
+    expect(corrected.status).toBe('present')
+    expect(corrected.lateMinutes).toBe(15)
+    expect(corrected.overtimeMinutes).toBe(30)
+    const attAudit = db
+      .prepare(`SELECT event_type, outcome FROM auth_audit_logs WHERE target_id = ? AND event_type = 'attendance.corrected'`)
+      .all(String(att.id)) as Array<{ event_type: string; outcome: string }>
+    expect(attAudit).toHaveLength(1)
+    expect(attAudit[0].outcome).toBe('success')
+
+    // Payment idempotency & duplicate normalized reference protection
+    const p1 = recordEmployeePayment(db, {
+      employeeId: emp.id,
+      paymentKind: 'advance',
+      paymentDate: '2026-05-05',
+      amountPkr: 2000,
+      financialAccountId: cashMain.id,
+      referenceNo: ' adv-ref-01 ',
+      notes: '',
+      idempotencyKey: 'idem-key-1'
+    })
+    // Same key + identical details => returns SAME payment without double-posting
+    const p1Retry = recordEmployeePayment(db, {
+      employeeId: emp.id,
+      paymentKind: 'advance',
+      paymentDate: '2026-05-05',
+      amountPkr: 2000,
+      financialAccountId: cashMain.id,
+      referenceNo: 'ADV-REF-01',
+      notes: '',
+      idempotencyKey: 'idem-key-1'
+    })
+    expect(p1Retry.id).toBe(p1.id)
+    expect(getEmployeeBalances(db, emp.id).advanceReceivableBalancePaisa).toBe(200000)
+
+    // Same key + DIFFERENT details => REJECTED
+    expect(() =>
+      recordEmployeePayment(db, {
+        employeeId: emp.id,
+        paymentKind: 'advance',
+        paymentDate: '2026-05-05',
+        amountPkr: 3000,
+        financialAccountId: cashMain.id,
+        referenceNo: 'ADV-REF-02',
+        notes: '',
+        idempotencyKey: 'idem-key-1'
+      })
+    ).toThrow(/Idempotency key/i)
+
+    // Different key + DUPLICATE normalized reference => REJECTED
+    expect(() =>
+      recordEmployeePayment(db, {
+        employeeId: emp.id,
+        paymentKind: 'advance',
+        paymentDate: '2026-05-06',
+        amountPkr: 1000,
+        financialAccountId: cashMain.id,
+        referenceNo: 'adv-ref-01',
+        notes: '',
+        idempotencyKey: 'idem-key-2'
+      })
+    ).toThrow(/Duplicate payment reference/i)
+
+    // Attendance correction locked once payroll is approved
+    const aprAtt = recordAttendance(db, {
+      employeeId: emp.id,
+      attendanceDate: '2026-04-02',
+      status: 'present',
+      lateMinutes: 0,
+      overtimeMinutes: 0,
+      notes: ''
+    })
+    approvePayrollRun(db, draft.id)
+    expect(() =>
+      updateAttendance(db, {
+        id: aprAtt.id,
+        status: 'absent',
+        lateMinutes: 0,
+        overtimeMinutes: 0,
+        notes: '',
+        reason: 'Should be blocked'
+      })
+    ).toThrow(/locked by approved payroll/i)
   })
 })

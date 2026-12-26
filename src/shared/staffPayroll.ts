@@ -92,6 +92,16 @@ export const RecordAttendanceInputSchema = z.object({
 })
 export type RecordAttendanceInput = z.infer<typeof RecordAttendanceInputSchema>
 
+export const UpdateAttendanceInputSchema = z.object({
+  id: z.number().int().positive(),
+  status: AttendanceStatusSchema,
+  lateMinutes: z.number().int().min(0).max(1440).optional().default(0),
+  overtimeMinutes: z.number().int().min(0).max(1440).optional().default(0),
+  notes: z.string().trim().max(300).optional().default(''),
+  reason: z.string().trim().min(3, 'Correction reason must be at least 3 characters').max(300)
+})
+export type UpdateAttendanceInput = z.infer<typeof UpdateAttendanceInputSchema>
+
 export const GeneratePayrollDraftInputSchema = z.object({
   periodYear: z.number().int().min(2020).max(2100),
   periodMonth: z.number().int().min(1).max(12),
@@ -125,7 +135,8 @@ export const RecordEmployeePaymentInputSchema = z.object({
   amountPkr: z.number().finite().positive().max(100_000_000),
   financialAccountId: z.number().int().positive(),
   referenceNo: z.string().trim().max(100).optional().default(''),
-  notes: z.string().trim().max(300).optional().default('')
+  notes: z.string().trim().max(300).optional().default(''),
+  idempotencyKey: z.string().trim().min(1).max(120).optional()
 })
 export type RecordEmployeePaymentInput = z.infer<typeof RecordEmployeePaymentInputSchema>
 
