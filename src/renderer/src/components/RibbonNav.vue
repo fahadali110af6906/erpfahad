@@ -14,7 +14,8 @@ import {
   Users,
   Settings
 } from 'lucide-vue-next'
-import { RIBBON_TILES, type RibbonTileDef } from '../data/demoData'
+import { RIBBON_TILES, type RibbonTileDef } from '../config/appConfig'
+import { t } from '../i18n/translations'
 import { useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 
@@ -64,8 +65,8 @@ const iconMap: Record<string, Component> = {
       <span class="ribbon-icon" aria-hidden="true">
         <component :is="iconMap[tile.iconName]" :size="20" :stroke-width="2.1" />
       </span>
-      <span class="ribbon-title">{{ tile.title }}</span>
-      <span class="ribbon-subtitle">{{ tile.subtitle }}</span>
+      <span class="ribbon-title">{{ t(tile.title, store.direction) }}</span>
+      <span class="ribbon-subtitle">{{ t(tile.subtitle, store.direction) }}</span>
     </button>
   </nav>
 </template>

@@ -663,6 +663,10 @@ export interface AfErpApi {
   isMaximized: () => Promise<boolean>
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
   getAppInfo: () => Promise<AppInfo>
+  mobile: {
+    status: () => Promise<CatalogApiResult<{ enabled: boolean; running: boolean; urls: string[] }>>
+    setEnabled: (enabled: boolean) => Promise<CatalogApiResult<{ enabled: boolean; running: boolean; urls: string[] }>>
+  }
   catalog: CatalogBridgeApi
   stock: StockBridgeApi
   purchase: PurchaseBridgeApi

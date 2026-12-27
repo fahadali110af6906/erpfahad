@@ -12,7 +12,7 @@ import {
   LogOut
 } from 'lucide-vue-next'
 import afLogo from '../assets/af-logo.png'
-import { GODOWN_OPTIONS } from '../data/demoData'
+import { GODOWN_OPTIONS } from '../config/appConfig'
 import { useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 

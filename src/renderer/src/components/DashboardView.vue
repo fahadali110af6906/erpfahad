@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { SIZE_MATRIX_CHIPS } from '../data/demoData'
+import { SIZE_MATRIX_CHIPS } from '../config/appConfig'
 import { useAppStore } from '../stores/appStore'
 import { useAuthStore } from '../stores/authStore'
 import type { ErpExecutiveAnalytics } from '../../../shared/reports'

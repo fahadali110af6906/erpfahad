@@ -1,5 +1,4 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { join } from 'path'
 import { ZodError } from 'zod'
 import { resolveIsolationConfig } from './services/isolationConfig'
 import {
@@ -323,6 +322,9 @@ import {
   SaveSalesDraftInputSchema
 } from '../shared/salesInvoices'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
+import { startMobileServer, stopMobileServer, isMobileServerRunning, lanAddresses } from './mobile/mobileServer'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { findUserById } from './database/authRepository'
 import { verifyPassword } from './services/passwordHasher'
 import {
@@ -507,6 +509,31 @@ function registerIpcHandlers(): void {
       nodeVersion: process.versions.node
     }
   })
+
+  // Mobile access (optional, off by default): phone on same WiFi / Tailscale.
+  const mobileSettingsPath = (): string => join(app.getPath('userData'), 'mobile-access.json')
+  const readMobileSetting = (): boolean => {
+    try { return existsSync(mobileSettingsPath()) && JSON.parse(readFileSync(mobileSettingsPath(), 'utf8')).enabled === true } catch { return false }
+  }
+  ipcMain.handle('mobile:status', () => {
+    try {
+      requireAuthenticated('View Mobile Access Status')
+      return { ok: true, data: { enabled: readMobileSetting(), running: isMobileServerRunning(), urls: lanAddresses(8787) } }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('mobile:set-enabled', async (_event, enabled: unknown) => {
+    try {
+      requireOwner('Manage Mobile Access Server')
+      const on = enabled === true
+      writeFileSync(mobileSettingsPath(), JSON.stringify({ enabled: on }))
+      if (on) await startMobileServer(() => getDatabase())
+      else await stopMobileServer()
+      return { ok: true, data: { enabled: on, running: isMobileServerRunning(), urls: lanAddresses(8787) } }
+    } catch (err) { return formatError(err) }
+  })
+  if (readMobileSetting()) { startMobileServer(() => getDatabase()).catch(() => undefined) }
 
   // Phase 09 — Authentication, Session, Users, Security & Audit IPC handlers
   ipcMain.handle('auth:bootstrap-status', () => {
@@ -2740,7 +2767,7 @@ function registerIpcHandlers(): void {
 
 const productionUserDataDir = app.getPath('userData')
 const productionDocumentsDir = app.getPath('documents')
-let isolationConfig = resolveIsolationConfig({
+const isolationConfig = resolveIsolationConfig({
   productionUserDataDir,
   productionDocumentsDir,
   argv: process.argv,

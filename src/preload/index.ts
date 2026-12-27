@@ -295,6 +295,10 @@ const api: AfErpApi = {
     listPayments: (employeeId) => ipcRenderer.invoke('staff:payments-list', employeeId),
     getStatement: (employeeId) => ipcRenderer.invoke('staff:statement', employeeId)
   },
+  mobile: {
+    status: () => ipcRenderer.invoke('mobile:status'),
+    setEnabled: (enabled) => ipcRenderer.invoke('mobile:set-enabled', enabled)
+  },
   print: {
     getSettings: () => ipcRenderer.invoke('print:get-settings'),
     saveSettings: (input) => ipcRenderer.invoke('print:save-settings', input),

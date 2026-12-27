@@ -127,6 +127,14 @@ const rotatePw = ref('')
 const rotatedCode = ref<string | null>(null)
 const rotateError = ref('')
 
+// Mobile Access (optional LAN read-only server, OFF by default)
+const mobileStatus = ref<{ enabled: boolean; running: boolean; urls: string[] }>({
+  enabled: false,
+  running: false,
+  urls: []
+})
+const mobileBusy = ref(false)
+
 // My Password
 const myCurPw = ref('')
 const myNewPw = ref('')
@@ -164,6 +172,41 @@ async function loadSecurity(): Promise<void> {
   if (res.ok && res.data) {
     securitySettings.value = res.data
     selectedTimeout.value = res.data.inactivityTimeoutMinutes
+  }
+  await loadMobileStatus()
+}
+
+async function loadMobileStatus(): Promise<void> {
+  if (!authStore.isOwner || !window.afErp?.mobile) return
+  try {
+    const res = await window.afErp.mobile.status()
+    if (res.ok && res.data) {
+      mobileStatus.value = res.data
+    }
+  } catch {
+    // Non-fatal in web demo mode
+  }
+}
+
+async function toggleMobileAccess(): Promise<void> {
+  if (!authStore.isOwner || !window.afErp?.mobile || mobileBusy.value) return
+  mobileBusy.value = true
+  try {
+    const next = !mobileStatus.value.enabled
+    const res = await window.afErp.mobile.setEnabled(next)
+    if (!res.ok || !res.data) {
+      setNotice('error', res.error ?? 'Failed to update Mobile Access server.')
+      return
+    }
+    mobileStatus.value = res.data
+    setNotice(
+      'success',
+      res.data.enabled
+        ? 'Mobile Access enabled (read-only WiFi server started on port 8787).'
+        : 'Mobile Access disabled (server stopped).'
+    )
+  } finally {
+    mobileBusy.value = false
   }
 }
 
@@ -617,6 +660,43 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
           • Lockout duration: <strong>{{ AUTH_POLICY.LOCKOUT_DURATION_MINUTES }} minutes</strong><br />
           • Minimum password length: <strong>{{ AUTH_POLICY.MIN_PASSWORD_LENGTH }} characters</strong><br />
           • Sessions exist in memory only (no Remember Me).
+        </div>
+      </div>
+
+      <div class="st-card">
+        <strong>Mobile Access (WiFi Phone View — موبائل رسائی)</strong>
+        <p style="margin: 0; font-size: 11.5px; color: #475569">
+          Optional read-only LAN server (OFF by default). Lets the Owner view stock, customer
+          udhaar, and invoices from a phone on the same WiFi using normal ERP login credentials.
+        </p>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <span
+            class="st-badge"
+            :style="{
+              background: mobileStatus.running ? '#dcfce7' : '#f1f5f9',
+              color: mobileStatus.running ? '#166534' : '#475569'
+            }"
+          >
+            {{ mobileStatus.running ? 'RUNNING (ON)' : mobileStatus.enabled ? 'ENABLED (STOPPED)' : 'OFF (Default)' }}
+          </span>
+          <button
+            type="button"
+            class="st-btn st-btn-sm"
+            :class="mobileStatus.enabled ? 'st-btn-danger' : 'st-btn-primary'"
+            :disabled="mobileBusy"
+            @click="toggleMobileAccess"
+          >
+            {{ mobileBusy ? 'Updating...' : mobileStatus.enabled ? 'Disable Mobile Access' : 'Enable Mobile Access' }}
+          </button>
+          <button type="button" class="st-btn st-btn-sm" :disabled="mobileBusy" @click="loadMobileStatus">
+            Refresh Status
+          </button>
+        </div>
+        <div v-if="mobileStatus.running && mobileStatus.urls.length > 0" class="st-alert st-info">
+          <strong>Open on your phone (same WiFi):</strong><br />
+          <div v-for="u in mobileStatus.urls" :key="u">
+            <code>{{ u }}</code>
+          </div>
         </div>
       </div>
 

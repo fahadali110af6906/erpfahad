@@ -275,7 +275,7 @@ async function printRm(): Promise<void> {
 
 <template>
   <section class="rm-hub">
-    <div class="rm-kpis" v-if="summary">
+    <div v-if="summary" class="rm-kpis">
       <div class="kpi"><span>Materials</span><strong>{{ summary.totalMaterials }}</strong></div>
       <div class="kpi warn"><span>Low Stock</span><strong>{{ summary.lowStockCount }}</strong></div>
       <div class="kpi"><span>Warehouse Value (WAC)</span><strong>{{ fmtPkr(summary.totalInventoryValuePaisa) }}</strong></div>
@@ -287,13 +287,15 @@ async function printRm(): Promise<void> {
     </div>
 
     <div class="rm-tabs">
-      <button v-for="t in ([
-        ['catalog', 'Catalog & Low Stock'],
-        ['purchase', 'Suppliers & Receiving'],
-        ['issues', 'Issue to Factory'],
-        ['statement', 'Factory Statement'],
-        ['ledger', 'Material Ledger']
-      ] as Array<[SubTab, string]>)" :key="t[0]" type="button" :class="{ active: subTab === t[0] }" @click="subTab = t[0]">
+      <button
+        v-for="t in ([
+          ['catalog', 'Catalog & Low Stock'],
+          ['purchase', 'Suppliers & Receiving'],
+          ['issues', 'Issue to Factory'],
+          ['statement', 'Factory Statement'],
+          ['ledger', 'Material Ledger']
+        ] as Array<[SubTab, string]>)" :key="t[0]" type="button" :class="{ active: subTab === t[0] }" @click="subTab = t[0]"
+      >
         {{ t[1] }}
       </button>
       <button type="button" @click="exportRmPdf">Export PDF</button>

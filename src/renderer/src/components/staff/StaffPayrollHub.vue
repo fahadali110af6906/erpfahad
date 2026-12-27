@@ -1005,13 +1005,15 @@ onMounted(loadAll)
     <div v-if="notice" class="sp-alert" :class="notice.type === 'success' ? 'sp-ok' : 'sp-err'">{{ notice.text }}</div>
 
     <div class="sp-tabs" role="tablist">
-      <button v-for="t in [
-        { id: 'employees', label: `Employees (${employees.length})` },
-        { id: 'attendance', label: 'Attendance & Leave' },
-        { id: 'payroll', label: `Payroll Runs (${payrollRuns.length})` },
-        { id: 'payments', label: `Advances & Payments (${payments.length})` },
-        { id: 'statements', label: 'Statements & Reports' }
-      ]" :key="t.id" type="button" role="tab" class="sp-tab" :class="{ active: activeTab === t.id }" @click="activeTab = t.id as StaffTab; if (t.id === 'statements') loadStatement()">
+      <button
+        v-for="t in [
+          { id: 'employees', label: `Employees (${employees.length})` },
+          { id: 'attendance', label: 'Attendance & Leave' },
+          { id: 'payroll', label: `Payroll Runs (${payrollRuns.length})` },
+          { id: 'payments', label: `Advances & Payments (${payments.length})` },
+          { id: 'statements', label: 'Statements & Reports' }
+        ]" :key="t.id" type="button" role="tab" class="sp-tab" :class="{ active: activeTab === t.id }" @click="activeTab = t.id as StaffTab; if (t.id === 'statements') loadStatement()"
+      >
         {{ t.label }}
       </button>
     </div>
@@ -1245,7 +1247,7 @@ onMounted(loadAll)
         <div class="sp-field"><label>Cash / Bank Account</label><select v-model.number="paymentForm.financialAccountId" class="sp-select"><option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.code }} — {{ a.accountName }} ({{ formatPaisaAsPkr(a.balancePaisa) }})</option></select></div>
         <div class="sp-field"><label>Date</label><input v-model="paymentForm.paymentDate" type="date" class="sp-input" /></div>
         <div class="sp-field"><label>Amount (PKR)</label><input v-model.number="paymentForm.amountPkr" type="number" min="1" step="0.01" class="sp-input" /></div>
-        <div class="sp-field" v-if="paymentForm.paymentKind === 'salary'"><label>Linked Payroll Run (optional)</label><select v-model.number="paymentForm.payrollRunId" class="sp-select"><option :value="0">General Salary Payable</option><option v-for="r in approvedRuns" :key="r.id" :value="r.id">{{ r.runNo }}</option></select></div>
+        <div v-if="paymentForm.paymentKind === 'salary'" class="sp-field"><label>Linked Payroll Run (optional)</label><select v-model.number="paymentForm.payrollRunId" class="sp-select"><option :value="0">General Salary Payable</option><option v-for="r in approvedRuns" :key="r.id" :value="r.id">{{ r.runNo }}</option></select></div>
         <div class="sp-field"><label>Reference #</label><input v-model="paymentForm.referenceNo" type="text" class="sp-input" placeholder="e.g. CHQ-101 / CASH" /></div>
         <div class="sp-field"><label>Notes</label><input v-model="paymentForm.notes" type="text" class="sp-input" /></div>
       </div>
@@ -1334,9 +1336,9 @@ onMounted(loadAll)
           <div class="sp-field"><label>Mobile</label><input v-model="empForm.phone" class="sp-input" /></div>
           <div class="sp-field"><label>CNIC (optional)</label><input v-model="empForm.cnic" class="sp-input" /></div>
           <div class="sp-field"><label>Department</label><select v-model="empForm.department" class="sp-select"><option value="shop">Shop</option><option value="warehouse">Warehouse</option><option value="office">Office</option><option value="delivery">Delivery</option><option value="other">Other</option></select></div>
-          <div class="sp-field" v-if="!editingEmpId"><label>Joining Date *</label><input v-model="empForm.joiningDate" type="date" class="sp-input" /></div>
-          <div class="sp-field" v-if="!editingEmpId"><label>Pay Type</label><select v-model="empForm.payType" class="sp-select"><option value="monthly">Monthly (30-day divisor)</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div>
-          <div class="sp-field" v-if="!editingEmpId"><label>Base Salary / Rate (PKR)</label><input v-model.number="empForm.baseSalaryPkr" type="number" min="0" class="sp-input" /></div>
+          <div v-if="!editingEmpId" class="sp-field"><label>Joining Date *</label><input v-model="empForm.joiningDate" type="date" class="sp-input" /></div>
+          <div v-if="!editingEmpId" class="sp-field"><label>Pay Type</label><select v-model="empForm.payType" class="sp-select"><option value="monthly">Monthly (30-day divisor)</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div>
+          <div v-if="!editingEmpId" class="sp-field"><label>Base Salary / Rate (PKR)</label><input v-model.number="empForm.baseSalaryPkr" type="number" min="0" class="sp-input" /></div>
           <div class="sp-field"><label>Linked ERP User ID (optional)</label><input v-model="empForm.linkedUserId" class="sp-input" /></div>
           <div class="sp-field"><label>Address</label><input v-model="empForm.address" class="sp-input" /></div>
         </div>
