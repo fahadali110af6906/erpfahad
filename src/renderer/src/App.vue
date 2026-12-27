@@ -13,6 +13,7 @@ import SystemSettingsHub from './components/settings/SystemSettingsHub.vue'
 import CustomersHub from './components/customers/CustomersHub.vue'
 import SalesInvoicesHub from './components/sales/SalesInvoicesHub.vue'
 import WholesaleBookingsHub from './components/sales/WholesaleBookingsHub.vue'
+import StaffPayrollHub from './components/staff/StaffPayrollHub.vue'
 import CashBankHub from './components/cashBank/CashBankHub.vue'
 import DeliveryHub from './components/delivery/DeliveryHub.vue'
 import ReportsHub from './components/reports/ReportsHub.vue'
@@ -101,6 +102,7 @@ onBeforeUnmount(() => {
         <CashBankHub v-else-if="store.activeModuleId === 'cash-bank'" />
         <DeliveryHub v-else-if="store.activeModuleId === 'cargo-bilty'" />
         <ReportsHub v-else-if="store.activeModuleId === 'reports-bi'" />
+        <StaffPayrollHub v-else-if="store.activeModuleId === 'staff-payroll'" />
         <SystemSettingsHub v-else-if="store.activeModuleId === 'system-settings'" />
         <PlannedModuleView v-else />
       </main>
@@ -132,9 +134,10 @@ onBeforeUnmount(() => {
           Node: {{ appInfo.nodeVersion }}
         </p>
         <p style="font-size: 11px; color: #64748b">
-          Offline-first SQLite desktop ERP (Schema v15) with Role-Based Access Control, Unified
-          Factory &amp; Customer Ledgers, Stock, Sales, Payments, Claims, Repairs, Clearance,
-          Delivery, Reports, and Backup &amp; Restore.
+          Offline-first SQLite desktop ERP (Schema v16) with Role-Based Access Control, Unified
+          Factory &amp; Customer Ledgers, Stock, Sales, Wholesale Bookings, Payments, Claims,
+          Repairs, Clearance, Delivery, Staff &amp; Payroll, Print Setup, Reports, and Backup &amp;
+          Restore.
         </p>
         <div style="text-align: end; margin-top: 12px">
           <button

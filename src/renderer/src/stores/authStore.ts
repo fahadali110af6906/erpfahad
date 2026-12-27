@@ -8,7 +8,7 @@ import type {
   PublicSessionDto,
   RecoverOwnerInput
 } from '../../../shared/auth'
-import type { RibbonModuleId } from '../data/demoData'
+import type { RibbonModuleId } from '../config/appConfig'
 
 export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
@@ -65,6 +65,7 @@ export const useAuthStore = defineStore('auth', () => {
       case 'cargo-bilty':
         return isOwner.value || hasPermission('delivery.view')
       case 'reports-bi':
+      case 'staff-payroll':
         return isOwner.value
       case 'system-settings':
         return true // Salesman always has access to My Password tab

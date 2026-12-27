@@ -10,18 +10,19 @@ import { useAppStore } from '../../stores/appStore'
 import { useAuthStore } from '../../stores/authStore'
 import AuditTrailTab from './AuditTrailTab.vue'
 import BackupRestoreTab from './BackupRestoreTab.vue'
+import PrintSetupTab from './PrintSetupTab.vue'
 
 const appStore = useAppStore()
 const authStore = useAuthStore()
 
-type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'backup' | 'my-password'
+type SettingsTab = 'users' | 'permissions' | 'security' | 'audit' | 'backup' | 'print' | 'my-password'
 
 const activeTab = ref<SettingsTab>(authStore.isOwner ? 'users' : 'my-password')
 
 function applyPendingSettingsTab(): void {
   const requested = appStore.consumePendingSettingsTab()
-  if (requested === 'backup' && authStore.isOwner) {
-    activeTab.value = 'backup'
+  if ((requested === 'backup' || requested === 'print') && authStore.isOwner) {
+    activeTab.value = requested
   }
 }
 
@@ -424,6 +425,16 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
         Backup &amp; Restore
       </button>
       <button
+        v-if="authStore.isOwner"
+        type="button"
+        role="tab"
+        class="st-tab"
+        :class="{ active: activeTab === 'print' }"
+        @click="activeTab = 'print'"
+      >
+        Print Setup
+      </button>
+      <button
         type="button"
         role="tab"
         class="st-tab"
@@ -639,6 +650,8 @@ function statusBadge(u: UserWithPermissionsDto): { label: string; cls: string } 
 
     <!-- BACKUP & RESTORE TAB (Owner-only, Phase 09.5) -->
     <BackupRestoreTab v-else-if="activeTab === 'backup' && authStore.isOwner" />
+    <!-- PRINT SETUP TAB (Owner-only, Phase 30.1) -->
+    <PrintSetupTab v-else-if="activeTab === 'print' && authStore.isOwner" />
 
     <!-- MY PASSWORD TAB (Owner & Salesman) -->
     <div v-else class="st-card" style="max-width: 480px">

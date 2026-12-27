@@ -588,9 +588,72 @@ export interface DeliveryBridgeApi {
 }
 
 import type { ErpExecutiveAnalytics, ReportDateRange } from '../shared/reports'
+import type {
+  AdjustPayrollDraftLineInput,
+  ChangeEmployeeSalaryInput,
+  CreateEmployeeInput,
+  EmployeeAttendanceRecord,
+  EmployeePaymentRecord,
+  EmployeeRecord,
+  EmployeeSalaryHistoryRecord,
+  EmployeeStatementResult,
+  GeneratePayrollDraftInput,
+  MonthlyAttendanceSummary,
+  PayrollPolicyDto,
+  PayrollPolicyInput,
+  PayrollRunRecord,
+  RecordAttendanceInput,
+  RecordEmployeePaymentInput,
+  ReverseEmployeePaymentInput,
+  ReversePayrollRunInput,
+  SetEmployeeStatusInput,
+  StaffPayrollSettingsDto,
+  UpdateAttendanceInput,
+  UpdateEmployeeInput,
+  UpdateStaffPayrollSettingsInput
+} from '../shared/staffPayroll'
 
 export interface ReportsBridgeApi {
   getExecutiveAnalytics: (range?: ReportDateRange) => Promise<CatalogApiResult<ErpExecutiveAnalytics>>
+}
+
+export interface StaffPayrollBridgeApi {
+  getSettings: () => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
+  updateSettings: (input: UpdateStaffPayrollSettingsInput) => Promise<CatalogApiResult<StaffPayrollSettingsDto>>
+  getPolicy: () => Promise<CatalogApiResult<PayrollPolicyDto>>
+  updatePolicy: (input: PayrollPolicyInput) => Promise<CatalogApiResult<PayrollPolicyDto>>
+  listEmployees: () => Promise<CatalogApiResult<EmployeeRecord[]>>
+  createEmployee: (input: CreateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  updateEmployee: (input: UpdateEmployeeInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  setEmployeeStatus: (input: SetEmployeeStatusInput) => Promise<CatalogApiResult<EmployeeRecord>>
+  changeSalary: (input: ChangeEmployeeSalaryInput) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord>>
+  getSalaryHistory: (employeeId: number) => Promise<CatalogApiResult<EmployeeSalaryHistoryRecord[]>>
+  recordAttendance: (input: RecordAttendanceInput) => Promise<CatalogApiResult<EmployeeAttendanceRecord>>
+  updateAttendance: (input: UpdateAttendanceInput) => Promise<CatalogApiResult<EmployeeAttendanceRecord>>
+  listAttendanceByDate: (date: string) => Promise<CatalogApiResult<EmployeeAttendanceRecord[]>>
+  getMonthlyAttendanceSummary: (year: number, month: number) => Promise<CatalogApiResult<MonthlyAttendanceSummary[]>>
+  listPayrollRuns: () => Promise<CatalogApiResult<PayrollRunRecord[]>>
+  generatePayrollDraft: (input: GeneratePayrollDraftInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  adjustPayrollDraftLine: (input: AdjustPayrollDraftLineInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  approvePayrollRun: (payrollRunId: number) => Promise<CatalogApiResult<PayrollRunRecord>>
+  reversePayrollRun: (input: ReversePayrollRunInput) => Promise<CatalogApiResult<PayrollRunRecord>>
+  recordPayment: (input: RecordEmployeePaymentInput) => Promise<CatalogApiResult<EmployeePaymentRecord>>
+  reversePayment: (input: ReverseEmployeePaymentInput) => Promise<CatalogApiResult<EmployeePaymentRecord>>
+  listPayments: (employeeId?: number) => Promise<CatalogApiResult<EmployeePaymentRecord[]>>
+  getStatement: (employeeId: number) => Promise<CatalogApiResult<EmployeeStatementResult>>
+}
+
+import type { GenericPrintDocumentInput, PrinterInfoDto, PrintSettingsDto, PrintSettingsInput } from '../shared/print'
+
+export interface PrintBridgeApi {
+  getSettings: () => Promise<CatalogApiResult<PrintSettingsDto>>
+  saveSettings: (input: PrintSettingsInput) => Promise<CatalogApiResult<PrintSettingsDto>>
+  resetSettings: () => Promise<CatalogApiResult<PrintSettingsDto>>
+  listPrinters: () => Promise<CatalogApiResult<PrinterInfoDto[]>>
+  getPreviewHtml: (override?: PrintSettingsInput) => Promise<CatalogApiResult<string>>
+  printTestPage: (silent?: boolean) => Promise<CatalogApiResult<{ printed: boolean; cancelled: boolean; error?: string }>>
+  exportDocumentPdf: (doc: GenericPrintDocumentInput) => Promise<CatalogApiResult<{ saved: boolean; filePath?: string }>>
+  printDocument: (doc: GenericPrintDocumentInput, silent?: boolean) => Promise<CatalogApiResult<{ printed: boolean; cancelled: boolean; error?: string }>>
 }
 
 export interface AfErpApi {
@@ -600,6 +663,7 @@ export interface AfErpApi {
   isMaximized: () => Promise<boolean>
   onMaximizeChange: (callback: (isMaximized: boolean) => void) => () => void
   getAppInfo: () => Promise<AppInfo>
+  mobile: { status: () => Promise<unknown>; setEnabled: (enabled: boolean) => Promise<unknown> }
   catalog: CatalogBridgeApi
   stock: StockBridgeApi
   purchase: PurchaseBridgeApi
@@ -621,6 +685,8 @@ export interface AfErpApi {
   clearance: ClearanceBridgeApi
   delivery: DeliveryBridgeApi
   reports: ReportsBridgeApi
+  staffPayroll: StaffPayrollBridgeApi
+  print: PrintBridgeApi
 }
 
 declare global {

@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog } from 'electron'
 import { writeFileSync } from 'fs'
 import { formatPaisaAsPkr, type FactoryStatementResult } from '../../shared/factoryLedger'
+import { buildPrintPageCss, DEFAULT_PRINT_SETTINGS, type PrintSettingsDto } from '../../shared/print'
 import { requireOwnerRole } from './authSession'
 
 function esc(value: string | number | null | undefined): string {
@@ -12,7 +13,16 @@ function esc(value: string | number | null | undefined): string {
     .replace(/'/g, '&#39;')
 }
 
-export function buildStatementHtml(statement: FactoryStatementResult): string {
+export function buildStatementHtml(
+  statement: FactoryStatementResult,
+  printSettings: PrintSettingsDto = DEFAULT_PRINT_SETTINGS,
+  logoDataUri?: string | null
+): string {
+  const pageCss = buildPrintPageCss(printSettings, 'landscape')
+  const logoImg =
+    printSettings.showLogo && logoDataUri
+      ? `<img src="${logoDataUri}" alt="Logo" style="height:40px;width:auto;object-fit:contain;margin-right:10px;" />`
+      : ''
   const periodLabel =
     statement.dateFrom || statement.dateTo
       ? `${esc(statement.dateFrom || 'Beginning')} to ${esc(statement.dateTo || 'Today')}`
@@ -45,7 +55,7 @@ export function buildStatementHtml(statement: FactoryStatementResult): string {
 <meta charset="UTF-8" />
 <title>Factory Statement — ${esc(statement.factory.name)}</title>
 <style>
-  @page { size: A4 landscape; margin: 12mm; }
+  ${pageCss}
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; font-size: 10px; margin: 0; }
   .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #1e3a5f; padding-bottom: 8px; margin-bottom: 12px; }
   .header h1 { margin: 0 0 2px; font-size: 16px; color: #1e3a5f; }
@@ -66,10 +76,13 @@ export function buildStatementHtml(statement: FactoryStatementResult): string {
 </head>
 <body>
   <div class="header">
-    <div>
-      <h1>AF Shoes ERP v6.0 — Unified Factory Account Statement</h1>
-      <p><strong>${esc(statement.factory.name)}</strong> (${esc(statement.factory.code)})</p>
-      <p>Contact: ${esc(statement.factory.contactPerson || '—')} | Phone: ${esc(statement.factory.phone)}</p>
+    <div style="display:flex;align-items:center">
+      ${logoImg}
+      <div>
+        <h1>${esc(printSettings.businessName)} — Unified Factory Account Statement</h1>
+        <p><strong>${esc(statement.factory.name)}</strong> (${esc(statement.factory.code)})</p>
+        <p>Contact: ${esc(statement.factory.contactPerson || '—')} | Phone: ${esc(statement.factory.phone)}</p>
+      </div>
     </div>
     <div style="text-align:right">
       <p><strong>Period:</strong> ${periodLabel}</p>
@@ -125,7 +138,9 @@ export function buildStatementHtml(statement: FactoryStatementResult): string {
 
 export async function exportFactoryStatementPdf(
   parentWindow: BrowserWindow | null,
-  statement: FactoryStatementResult
+  statement: FactoryStatementResult,
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
 ): Promise<{ saved: boolean; filePath?: string }> {
   requireOwnerRole('Export Factory Ledger PDF')
   const safeCode = statement.factory.code.replace(/[^a-zA-Z0-9_-]/g, '')
@@ -147,7 +162,7 @@ export async function exportFactoryStatementPdf(
     return { saved: false }
   }
 
-  const html = buildStatementHtml(statement)
+  const html = buildStatementHtml(statement, printSettings, logoDataUri)
   const pdfWin = new BrowserWindow({
     show: false,
     webPreferences: {
@@ -172,9 +187,13 @@ export async function exportFactoryStatementPdf(
   }
 }
 
-export async function printFactoryStatement(statement: FactoryStatementResult): Promise<void> {
+export async function printFactoryStatement(
+  statement: FactoryStatementResult,
+  printSettings?: PrintSettingsDto,
+  logoDataUri?: string | null
+): Promise<void> {
   requireOwnerRole('Print Factory Ledger Statement')
-  const html = buildStatementHtml(statement)
+  const html = buildStatementHtml(statement, printSettings, logoDataUri)
   const printWin = new BrowserWindow({
     show: true,
     width: 1024,

@@ -11,6 +11,8 @@ import type {
   MaterialValuationSummary,
   RawMaterialRecord
 } from '../../../../shared/rawMaterials'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -211,11 +213,69 @@ async function reconcileQuick(
 onMounted(() => {
   void loadAll()
 })
+
+function buildRawMaterialDoc(): GenericPrintDocumentInput {
+  if (subTab.value === 'statement') {
+    return {
+      title: 'Raw Material Factory Statement',
+      docRef: `RM-STMT-${today()}`,
+      docDate: today(),
+      headers: ['Factory', 'Material', 'Issued', 'Returned', 'Consumed', 'Wastage', 'Outstanding'],
+      numericCols: [2, 3, 4, 5, 6],
+      rows: statement.value.map((r) => [
+        r.factoryName,
+        `${r.materialCode} ${r.materialName}`,
+        fmtQty(r.issuedMilli, r.baseUnit),
+        fmtQty(r.returnedMilli, r.baseUnit),
+        fmtQty(r.consumedMilli, r.baseUnit),
+        fmtQty(r.wastageMilli, r.baseUnit),
+        fmtQty(r.outstandingMilli, r.baseUnit)
+      ]),
+      orientation: 'landscape',
+      filename: `Raw-Material-Factory-Statement-${today()}`
+    }
+  }
+  return {
+    title: 'Raw Material Stock & Valuation Report',
+    docRef: `RM-VAL-${today()}`,
+    docDate: today(),
+    metaLines: summary.value
+      ? [
+          `Total Materials: ${summary.value.totalMaterials} | Low Stock: ${summary.value.lowStockCount}`,
+          `Warehouse Value (WAC): ${fmtPkr(summary.value.totalInventoryValuePaisa)} | At Factories: ${fmtPkr(summary.value.totalOutstandingAtFactoriesPaisa)}`
+        ]
+      : [],
+    headers: ['Code', 'Category', 'Name', 'Stock', 'WAC / Unit', 'Valuation'],
+    numericCols: [3, 4, 5],
+    rows: materials.value.map((m) => [
+      m.code,
+      m.categoryName,
+      m.name,
+      fmtQty(m.totalStockMilli, m.baseUnit),
+      fmtPkr(m.avgCostPaisa),
+      fmtPkr(m.valuationPaisa)
+    ]),
+    totals: summary.value
+      ? [{ label: 'Total Warehouse Value (WAC)', value: fmtPkr(summary.value.totalInventoryValuePaisa), emphasize: true }]
+      : [],
+    orientation: 'landscape',
+    filename: `Raw-Material-Valuation-${today()}`
+  }
+}
+
+async function exportRmPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildRawMaterialDoc())
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printRm(): Promise<void> {
+  const out = await printErpDocument(buildRawMaterialDoc())
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
   <section class="rm-hub">
-    <div class="rm-kpis" v-if="summary">
+    <div v-if="summary" class="rm-kpis">
       <div class="kpi"><span>Materials</span><strong>{{ summary.totalMaterials }}</strong></div>
       <div class="kpi warn"><span>Low Stock</span><strong>{{ summary.lowStockCount }}</strong></div>
       <div class="kpi"><span>Warehouse Value (WAC)</span><strong>{{ fmtPkr(summary.totalInventoryValuePaisa) }}</strong></div>
@@ -227,15 +287,19 @@ onMounted(() => {
     </div>
 
     <div class="rm-tabs">
-      <button v-for="t in ([
-        ['catalog', 'Catalog & Low Stock'],
-        ['purchase', 'Suppliers & Receiving'],
-        ['issues', 'Issue to Factory'],
-        ['statement', 'Factory Statement'],
-        ['ledger', 'Material Ledger']
-      ] as Array<[SubTab, string]>)" :key="t[0]" type="button" :class="{ active: subTab === t[0] }" @click="subTab = t[0]">
+      <button
+        v-for="t in ([
+          ['catalog', 'Catalog & Low Stock'],
+          ['purchase', 'Suppliers & Receiving'],
+          ['issues', 'Issue to Factory'],
+          ['statement', 'Factory Statement'],
+          ['ledger', 'Material Ledger']
+        ] as Array<[SubTab, string]>)" :key="t[0]" type="button" :class="{ active: subTab === t[0] }" @click="subTab = t[0]"
+      >
         {{ t[1] }}
       </button>
+      <button type="button" @click="exportRmPdf">Export PDF</button>
+      <button type="button" @click="printRm">Print</button>
     </div>
 
     <div v-if="subTab === 'catalog'" class="rm-panel">

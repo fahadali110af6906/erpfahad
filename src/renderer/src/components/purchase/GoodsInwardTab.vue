@@ -2,9 +2,11 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { PackageCheck } from 'lucide-vue-next'
 import { expandPacketsToSizes, SHOE_SIZES, sumSizeQuantities } from '@shared/inventory'
+import type { GenericPrintDocumentInput } from '@shared/print'
 import { useAppStore } from '../../stores/appStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
 import { useStockStore } from '../../stores/stockStore'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const appStore = useAppStore()
 const purchaseStore = usePurchaseStore()
@@ -80,6 +82,53 @@ function fillAllPending(): void {
   }
 }
 
+function buildInwardDoc(): GenericPrintDocumentInput | null {
+  const p = activePurchase.value
+  if (!p) return null
+  const locName = stockStore.locations.find((l) => l.id === locationId.value)?.name ?? 'Warehouse'
+  return {
+    title: 'Goods Inward Receiving Sheet',
+    docRef: batchNo.value.trim() || `INW-${today}`,
+    docDate: receivingDate.value,
+    statusLabel: 'COMPLETE PACKETS',
+    subtitle: `PO: ${p.purchaseNo} — ${p.factoryName} | Location: ${locName}`,
+    metaLines: notes.value.trim() ? [`Notes: ${notes.value.trim()}`] : [],
+    headers: ['Article / Color', 'Packing', 'Pkts', '36', '37', '38', '39', '40', '41', 'Pairs'],
+    numericCols: [2, 3, 4, 5, 6, 7, 8, 9],
+    rows: p.lines.map((line) => {
+      const pkts = Math.max(0, Number(packetInputs[line.id]) || 0)
+      const sz = expandPacketsToSizes(line.packingType, pkts)
+      return [
+        `${line.articleCode} — ${line.colorName}`,
+        line.packingType,
+        pkts,
+        sz[36], sz[37], sz[38], sz[39], sz[40], sz[41],
+        sumSizeQuantities(sz)
+      ]
+    }),
+    totals: [
+      { label: 'Total Complete Packets/Items', value: String(totalReceivingPackets.value) },
+      { label: 'Total Pairs', value: `${totalReceivingPairs.value} pairs`, emphasize: true }
+    ],
+    orientation: 'landscape',
+    filename: `Goods-Inward-${batchNo.value.trim() || today}`
+  }
+}
+
+async function handleExportInwardPdf(): Promise<void> {
+  const doc = buildInwardDoc()
+  if (!doc) return
+  const out = await exportErpDocumentPdf(doc)
+  appStore.showNotice(out.message)
+}
+
+async function handlePrintInward(): Promise<void> {
+  const doc = buildInwardDoc()
+  if (!doc) return
+  const out = await printErpDocument(doc)
+  appStore.showNotice(out.message)
+}
+
 async function submitInward(): Promise<void> {
   confirmOpen.value = false
   if (!activePurchase.value || !window.afErp?.purchase) return
@@ -124,9 +173,17 @@ async function submitInward(): Promise<void> {
           Partial deliveries are accepted strictly in complete 6-pair packets or 12-pair items. Size distribution is generated automatically (read-only).
         </div>
       </div>
-      <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="fillAllPending">
-        Fill All Pending Packets
-      </button>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap">
+        <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="handleExportInwardPdf">
+          Export PDF
+        </button>
+        <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="handlePrintInward">
+          Print
+        </button>
+        <button type="button" class="btn-secondary" :disabled="!activePurchase" @click="fillAllPending">
+          Fill All Pending Packets
+        </button>
+      </div>
     </div>
 
     <div v-if="errorMsg" class="form-alert-error" role="alert">{{ errorMsg }}</div>

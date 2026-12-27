@@ -5,6 +5,8 @@ import type {
   CustomerClaimRecord,
   FactoryRecoveryReportRow
 } from '../../../../shared/customerClaims'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -114,6 +116,62 @@ async function reject(id: number): Promise<void> {
 onMounted(() => {
   void loadAll()
 })
+
+function buildClaimDoc(c: CustomerClaimRecord): GenericPrintDocumentInput {
+  return {
+    title: 'Customer Claim / Defective Return Note',
+    docRef: c.claimNo,
+    docDate: c.claimDate,
+    statusLabel: c.status.toUpperCase(),
+    subtitle: `Customer: ${c.customerName} | Ref: ${c.referenceNo || '—'}`,
+    headers: ['Design / Color', 'Size', 'Factory', 'Defect Reason', 'Routing', 'Claim'],
+    numericCols: [1, 5],
+    rows: (c.items ?? []).map((it) => [
+      `${it.designCode || ''} ${it.colorName || ''}`.trim() || `Design #${it.designId}`,
+      it.size,
+      it.factoryName || (it.factoryId ? `Factory #${it.factoryId}` : 'Unassigned'),
+      it.defectReason || '—',
+      it.routingDecision || '—',
+      fmtPkr(it.claimAmountPaisa)
+    ]),
+    totals: [
+      { label: 'Total Defective Pairs', value: String(c.totalPairs) },
+      { label: 'Total Claim Amount', value: fmtPkr(c.totalClaimPaisa), emphasize: true }
+    ],
+    orientation: 'landscape',
+    filename: `Claim-${c.claimNo}`
+  }
+}
+
+function buildRecoveryReportDoc(): GenericPrintDocumentInput {
+  return {
+    title: 'Factory Claim Recovery Report',
+    docRef: `CLM-REC-${today()}`,
+    docDate: today(),
+    headers: ['Factory', 'Claims', 'Total Pairs', 'Total Deducted', 'Returned', 'Repair Routed'],
+    numericCols: [1, 2, 3, 4, 5],
+    rows: recovery.value.map((r) => [r.factoryName, r.claimCount, r.totalPairs, fmtPkr(r.totalDeductedPaisa), r.returnedPairs, r.repairRoutedPairs]),
+    orientation: 'landscape',
+    filename: `Claim-Recovery-${today()}`
+  }
+}
+
+async function exportClaimPdf(c: CustomerClaimRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildClaimDoc(c))
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printClaim(c: CustomerClaimRecord): Promise<void> {
+  const out = await printErpDocument(buildClaimDoc(c))
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
+async function exportRecoveryPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildRecoveryReportDoc())
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+async function printRecovery(): Promise<void> {
+  const out = await printErpDocument(buildRecoveryReportDoc())
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
@@ -158,6 +216,8 @@ onMounted(() => {
             <td class="num"><strong>{{ fmtPkr(c.totalClaimPaisa) }}</strong></td>
             <td><span class="badge" :class="c.status">{{ c.status }}</span></td>
             <td>
+              <button type="button" @click="exportClaimPdf(c)">PDF</button>
+              <button type="button" @click="printClaim(c)">Print</button>
               <button v-if="isOwner && c.status === 'draft'" type="button" @click="approve(c.id)">Approve &amp; Deduct</button>
               <button v-if="isOwner && c.status === 'draft'" type="button" class="danger" @click="reject(c.id)">Reject</button>
             </td>
@@ -166,19 +226,25 @@ onMounted(() => {
       </table>
     </template>
 
-    <table v-else class="cl-table">
-      <thead><tr><th>Factory</th><th>Claims</th><th>Total Pairs</th><th>Total Deducted</th><th>Returned</th><th>Repair Routed</th></tr></thead>
-      <tbody>
-        <tr v-for="r in recovery" :key="r.factoryId">
-          <td>{{ r.factoryName }}</td>
-          <td class="num">{{ r.claimCount }}</td>
-          <td class="num">{{ r.totalPairs }}</td>
-          <td class="num"><strong>{{ fmtPkr(r.totalDeductedPaisa) }}</strong></td>
-          <td class="num">{{ r.returnedPairs }}</td>
-          <td class="num">{{ r.repairRoutedPairs }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else style="display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;gap:6px;justify-content:flex-end">
+        <button type="button" @click="exportRecoveryPdf">Export PDF</button>
+        <button type="button" @click="printRecovery">Print</button>
+      </div>
+      <table class="cl-table">
+        <thead><tr><th>Factory</th><th>Claims</th><th>Total Pairs</th><th>Total Deducted</th><th>Returned</th><th>Repair Routed</th></tr></thead>
+        <tbody>
+          <tr v-for="r in recovery" :key="r.factoryId">
+            <td>{{ r.factoryName }}</td>
+            <td class="num">{{ r.claimCount }}</td>
+            <td class="num">{{ r.totalPairs }}</td>
+            <td class="num"><strong>{{ fmtPkr(r.totalDeductedPaisa) }}</strong></td>
+            <td class="num">{{ r.returnedPairs }}</td>
+            <td class="num">{{ r.repairRoutedPairs }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 

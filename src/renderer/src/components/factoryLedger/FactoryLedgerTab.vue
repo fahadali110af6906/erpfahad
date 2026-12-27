@@ -9,6 +9,9 @@ import {
 } from '@shared/factoryLedger'
 import { useFactoryLedgerStore, type LedgerSection } from '../../stores/factoryLedgerStore'
 import { usePurchaseStore } from '../../stores/purchaseStore'
+import type { FactoryPaymentRecord } from '@shared/factoryLedger'
+import type { GenericPrintDocumentInput } from '@shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const ledgerStore = useFactoryLedgerStore()
 const purchaseStore = usePurchaseStore()
@@ -26,6 +29,35 @@ const SECTIONS: Array<{ id: LedgerSection; label: string }> = [
 const today = new Date().toISOString().slice(0, 10)
 const actionError = ref<string | null>(null)
 const actionSuccess = ref<string | null>(null)
+
+// In-app reason modal (replaces Electron-unsupported window.prompt)
+const reasonModal = ref<{
+  title: string
+  promptText: string
+  reason: string
+  onConfirm: (reason: string) => Promise<void>
+} | null>(null)
+
+function openReasonModal(
+  title: string,
+  promptText: string,
+  onConfirm: (reason: string) => Promise<void>
+): void {
+  reasonModal.value = { title, promptText, reason: '', onConfirm }
+}
+
+async function submitReasonModal(): Promise<void> {
+  const m = reasonModal.value
+  if (!m) return
+  const trimmed = m.reason.trim()
+  if (trimmed.length < 3) {
+    actionError.value = 'Please enter a reason (minimum 3 characters).'
+    return
+  }
+  const fn = m.onConfirm
+  reasonModal.value = null
+  await fn(trimmed)
+}
 
 function genKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
@@ -211,20 +243,63 @@ async function cancelPaymentDraft(id: number, no: string): Promise<void> {
   }
 }
 
-async function reversePaymentAction(id: number, no: string): Promise<void> {
+function reversePaymentAction(id: number, no: string): void {
   if (!window.afErp?.factoryLedger) return
-  const reason = window.prompt(`Enter mandatory reversal reason for posted payment ${no}:`)
-  if (!reason || reason.trim().length < 3) return
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.reversePayment({
-    paymentId: id,
-    reason: reason.trim()
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Reversal failed.'
-  else {
-    actionSuccess.value = `Payment ${no} reversed atomically.`
-    await ledgerStore.refreshFactory()
+  openReasonModal(
+    `Reverse Posted Payment ${no}`,
+    `Enter mandatory reversal reason for posted payment ${no}:`,
+    async (reason) => {
+      clearAlerts()
+      const res = await window.afErp!.factoryLedger.reversePayment({
+        paymentId: id,
+        reason
+      })
+      if (!res.ok) actionError.value = res.error ?? 'Reversal failed.'
+      else {
+        actionSuccess.value = `Payment ${no} reversed atomically.`
+        await ledgerStore.refreshFactory()
+      }
+    }
+  )
+}
+
+function buildFactoryVoucherDoc(p: FactoryPaymentRecord): GenericPrintDocumentInput {
+  const fName = purchaseStore.factories.find((f) => f.id === ledgerStore.selectedFactoryId)?.name ?? `Factory #${ledgerStore.selectedFactoryId}`
+  return {
+    title: 'Factory Payment Voucher',
+    docRef: p.paymentNo,
+    docDate: p.paymentDate,
+    statusLabel: p.status.toUpperCase(),
+    subtitle: `Factory: ${fName}`,
+    metaLines: [
+      `Kind: ${p.paymentKind === 'advance' ? 'Advance Payment' : 'Payable Settlement'}`,
+      `Method: ${p.method.replace(/_/g, ' ').toUpperCase()}`,
+      p.referenceNo ? `Reference: ${p.referenceNo}` : '',
+      p.notes ? `Notes: ${p.notes}` : ''
+    ].filter(Boolean),
+    headers: ['Allocation Target', 'Status', 'Amount'],
+    numericCols: [2],
+    rows:
+      p.allocations.length > 0
+        ? p.allocations.map((a) => [a.allocationKind === 'purchase' ? (a.purchaseNo || 'PO') : 'General Payable Pool', a.status, fmt(a.amountPaisa)])
+        : [['General Pool / Advance', p.status, fmt(p.amountPaisa)]],
+    totals: [{ label: 'Voucher Total', value: fmt(p.amountPaisa), emphasize: true }],
+    footerNote: 'Authorized Signature: ___________________   Receiver Signature: ___________________',
+    filename: `Factory-Voucher-${p.paymentNo}`
   }
+}
+
+async function handleExportVoucherPdf(p: FactoryPaymentRecord): Promise<void> {
+  clearAlerts()
+  const out = await exportErpDocumentPdf(buildFactoryVoucherDoc(p))
+  if (out.ok) actionSuccess.value = out.message
+  else actionError.value = out.message
+}
+
+async function handlePrintVoucher(p: FactoryPaymentRecord): Promise<void> {
+  clearAlerts()
+  const out = await printErpDocument(buildFactoryVoucherDoc(p))
+  if (!out.ok) actionError.value = out.message
 }
 
 async function submitIssueCheque(paymentId: number): Promise<void> {
@@ -255,26 +330,29 @@ async function handleChequeTransition(
   toStatus: 'cleared' | 'bounced' | 'cancelled'
 ): Promise<void> {
   if (!window.afErp?.factoryLedger) return
-  let reason = ''
+  const execute = async (reason: string): Promise<void> => {
+    clearAlerts()
+    const res = await window.afErp!.factoryLedger.transitionCheque({
+      chequeId,
+      toStatus,
+      eventDate: today,
+      reason
+    })
+    if (!res.ok) actionError.value = res.error ?? 'Cheque status update failed.'
+    else {
+      actionSuccess.value = `Cheque #${chequeNo} marked ${toStatus}.`
+      await ledgerStore.refreshFactory()
+    }
+  }
   if (toStatus === 'cleared') {
     if (!window.confirm(`Confirm bank clearance of cheque #${chequeNo}? This posts to the ledger.`)) return
-    reason = 'Bank clearance confirmed'
+    await execute('Bank clearance confirmed')
   } else {
-    const prompted = window.prompt(`Enter reason for marking cheque #${chequeNo} as ${toStatus}:`)
-    if (!prompted || prompted.trim().length < 3) return
-    reason = prompted.trim()
-  }
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.transitionCheque({
-    chequeId,
-    toStatus,
-    eventDate: today,
-    reason
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Cheque status update failed.'
-  else {
-    actionSuccess.value = `Cheque #${chequeNo} marked ${toStatus}.`
-    await ledgerStore.refreshFactory()
+    openReasonModal(
+      `Mark Cheque #${chequeNo} as ${toStatus}`,
+      `Enter reason for marking cheque #${chequeNo} as ${toStatus}:`,
+      execute
+    )
   }
 }
 
@@ -322,20 +400,24 @@ async function submitAdvanceAdjustment(): Promise<void> {
   }
 }
 
-async function reverseAdjustmentAction(id: number, no: string): Promise<void> {
+function reverseAdjustmentAction(id: number, no: string): void {
   if (!window.afErp?.factoryLedger) return
-  const reason = window.prompt(`Enter reversal reason for advance adjustment ${no}:`)
-  if (!reason || reason.trim().length < 3) return
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.reverseAdvanceAdjustment({
-    adjustmentId: id,
-    reason: reason.trim()
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Reversal failed.'
-  else {
-    actionSuccess.value = `Advance adjustment ${no} reversed & source advance restored.`
-    await ledgerStore.refreshFactory()
-  }
+  openReasonModal(
+    `Reverse Advance Adjustment ${no}`,
+    `Enter reversal reason for advance adjustment ${no}:`,
+    async (reason) => {
+      clearAlerts()
+      const res = await window.afErp!.factoryLedger.reverseAdvanceAdjustment({
+        adjustmentId: id,
+        reason
+      })
+      if (!res.ok) actionError.value = res.error ?? 'Reversal failed.'
+      else {
+        actionSuccess.value = `Advance adjustment ${no} reversed & source advance restored.`
+        await ledgerStore.refreshFactory()
+      }
+    }
+  )
 }
 
 async function submitDeductionDraft(): Promise<void> {
@@ -383,20 +465,24 @@ async function approveDeductionAction(id: number, no: string): Promise<void> {
   }
 }
 
-async function reverseDeductionAction(id: number, no: string): Promise<void> {
+function reverseDeductionAction(id: number, no: string): void {
   if (!window.afErp?.factoryLedger) return
-  const reason = window.prompt(`Enter reversal reason for deduction ${no}:`)
-  if (!reason || reason.trim().length < 3) return
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.reverseDeduction({
-    deductionId: id,
-    reason: reason.trim()
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Deduction reversal failed.'
-  else {
-    actionSuccess.value = `Deduction ${no} reversed.`
-    await ledgerStore.refreshFactory()
-  }
+  openReasonModal(
+    `Reverse Deduction ${no}`,
+    `Enter reversal reason for deduction ${no}:`,
+    async (reason) => {
+      clearAlerts()
+      const res = await window.afErp!.factoryLedger.reverseDeduction({
+        deductionId: id,
+        reason
+      })
+      if (!res.ok) actionError.value = res.error ?? 'Deduction reversal failed.'
+      else {
+        actionSuccess.value = `Deduction ${no} reversed.`
+        await ledgerStore.refreshFactory()
+      }
+    }
+  )
 }
 
 async function submitOpeningBalance(): Promise<void> {
@@ -433,42 +519,48 @@ async function submitOpeningBalance(): Promise<void> {
   }
 }
 
-async function reverseOpeningAction(id: number): Promise<void> {
+function reverseOpeningAction(id: number): void {
   if (!window.afErp?.factoryLedger) return
-  const reason = window.prompt(`Enter reason to reverse opening balance OB-${id}:`)
-  if (!reason || reason.trim().length < 3) return
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.reverseOpeningBalance({
-    openingBalanceId: id,
-    reason: reason.trim()
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Opening balance reversal failed.'
-  else {
-    actionSuccess.value = `Opening balance OB-${id} reversed. You may now enter a corrected replacement.`
-    obForm.supersedesOpeningId = id
-    await ledgerStore.refreshFactory()
-  }
+  openReasonModal(
+    `Reverse Opening Balance OB-${id}`,
+    `Enter reason to reverse opening balance OB-${id}:`,
+    async (reason) => {
+      clearAlerts()
+      const res = await window.afErp!.factoryLedger.reverseOpeningBalance({
+        openingBalanceId: id,
+        reason
+      })
+      if (!res.ok) actionError.value = res.error ?? 'Opening balance reversal failed.'
+      else {
+        actionSuccess.value = `Opening balance OB-${id} reversed. You may now enter a corrected replacement.`
+        obForm.supersedesOpeningId = id
+        await ledgerStore.refreshFactory()
+      }
+    }
+  )
 }
 
-async function reverseInwardAction(batchId: number, batchNo: string): Promise<void> {
+function reverseInwardAction(batchId: number, batchNo: string): void {
   if (!window.afErp?.factoryLedger) return
-  const reason = window.prompt(
-    `Enter reason to REVERSE inward batch ${batchNo} (reverses BOTH stock AND payable atomically):`
+  openReasonModal(
+    `Reverse Inward Batch ${batchNo}`,
+    `Enter reason to REVERSE inward batch ${batchNo} (reverses BOTH stock AND payable atomically):`,
+    async (reason) => {
+      clearAlerts()
+      const res = await window.afErp!.factoryLedger.reverseInwardBatch({
+        inwardBatchId: batchId,
+        reversalNo: `INW-REV-${batchNo}-${Date.now().toString().slice(-4)}`,
+        idempotencyKey: genKey(`inwrev-${batchId}`),
+        reason
+      })
+      if (!res.ok) actionError.value = res.error ?? 'Inward batch reversal failed.'
+      else {
+        actionSuccess.value = `Inward batch ${batchNo} reversed atomically (${res.data?.reversalNo}).`
+        await ledgerStore.refreshFactory()
+        await purchaseStore.loadPurchases()
+      }
+    }
   )
-  if (!reason || reason.trim().length < 3) return
-  clearAlerts()
-  const res = await window.afErp.factoryLedger.reverseInwardBatch({
-    inwardBatchId: batchId,
-    reversalNo: `INW-REV-${batchNo}-${Date.now().toString().slice(-4)}`,
-    idempotencyKey: genKey(`inwrev-${batchId}`),
-    reason: reason.trim()
-  })
-  if (!res.ok) actionError.value = res.error ?? 'Inward batch reversal failed.'
-  else {
-    actionSuccess.value = `Inward batch ${batchNo} reversed atomically (${res.data?.reversalNo}).`
-    await ledgerStore.refreshFactory()
-    await purchaseStore.loadPurchases()
-  }
 }
 </script>
 
@@ -679,6 +771,8 @@ async function reverseInwardAction(batchId: number, batchNo: string): Promise<vo
               </td>
               <td><span class="fl-badge" :class="`st-${p.status}`">{{ p.status }}</span></td>
               <td class="fl-actions">
+                <button type="button" class="erp-btn erp-btn-sm" @click="handleExportVoucherPdf(p)">PDF</button>
+                <button type="button" class="erp-btn erp-btn-sm" @click="handlePrintVoucher(p)">Print</button>
                 <button v-if="p.status === 'draft' && p.method !== 'cheque'" type="button" class="erp-btn erp-btn-sm erp-btn-primary" @click="approvePayment(p.id, p.paymentNo)">Approve & Post</button>
                 <button v-if="p.status === 'draft' && p.method === 'cheque'" type="button" class="erp-btn erp-btn-sm erp-btn-primary" @click="chqIssueForm.paymentId = p.id">Issue Cheque</button>
                 <button v-if="p.status === 'draft'" type="button" class="erp-btn erp-btn-sm" @click="cancelPaymentDraft(p.id, p.paymentNo)">Cancel</button>
@@ -901,6 +995,25 @@ async function reverseInwardAction(batchId: number, batchNo: string): Promise<vo
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <div v-if="reasonModal" class="modal-backdrop" @click.self="reasonModal = null">
+      <div class="modal-card" role="dialog" aria-modal="true" style="max-width: 440px">
+        <h3 style="margin: 0 0 8px">{{ reasonModal.title }}</h3>
+        <p style="font-size: 12px; color: #334155; margin: 0 0 8px">{{ reasonModal.promptText }}</p>
+        <input
+          v-model="reasonModal.reason"
+          type="text"
+          class="erp-input"
+          placeholder="Mandatory reason (min 3 characters)"
+          style="width: 100%; margin-bottom: 10px"
+          @keyup.enter="submitReasonModal"
+        />
+        <div class="modal-actions">
+          <button type="button" class="erp-btn" @click="reasonModal = null">Cancel</button>
+          <button type="button" class="erp-btn erp-btn-primary" @click="submitReasonModal">Confirm</button>
+        </div>
       </div>
     </div>
   </div>

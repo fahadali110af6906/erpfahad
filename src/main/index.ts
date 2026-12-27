@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { ZodError } from 'zod'
+import { resolveIsolationConfig } from './services/isolationConfig'
 import {
   ALLOWED_IMAGE_EXTENSIONS,
   CatalogFilterSchema,
@@ -223,7 +223,58 @@ import {
   CreateDeliveryPersonInputSchema,
   TransitionDeliveryStatusInputSchema
 } from '../shared/delivery'
+import {
+  buildSamplePreviewHtml,
+  exportGenericDocumentPdf,
+  getPrintSettings,
+  listSystemPrinters,
+  loadBrandLogoDataUri,
+  printHtmlDocument,
+  resetPrintSettings,
+  savePrintSettings
+} from './services/printService'
+import { buildErpDocumentHtml, GenericPrintDocumentSchema, PrintSettingsInputSchema } from '../shared/print'
 import { getErpExecutiveAnalytics } from './database/reportsRepository'
+import {
+  adjustPayrollDraftLine,
+  approvePayrollRun,
+  changeEmployeeSalary,
+  createEmployee,
+  generatePayrollDraft,
+  getEmployeeStatement,
+  getMonthlyAttendanceSummary,
+  getPayrollPolicy,
+  getStaffPayrollSettings,
+  listAttendanceByDate,
+  listEmployeePayments,
+  listEmployeeSalaryHistory,
+  listEmployees,
+  listPayrollRuns,
+  recordAttendance,
+  recordEmployeePayment,
+  reverseEmployeePayment,
+  reversePayrollRun,
+  savePayrollPolicy,
+  setEmployeeStatus,
+  updateAttendance,
+  updateEmployee,
+  updateStaffPayrollSettings
+} from './database/staffPayrollRepository'
+import {
+  AdjustPayrollDraftLineInputSchema,
+  ChangeEmployeeSalaryInputSchema,
+  CreateEmployeeInputSchema,
+  GeneratePayrollDraftInputSchema,
+  PayrollPolicySchema,
+  RecordAttendanceInputSchema,
+  RecordEmployeePaymentInputSchema,
+  ReverseEmployeePaymentInputSchema,
+  ReversePayrollRunInputSchema,
+  SetEmployeeStatusInputSchema,
+  UpdateAttendanceInputSchema,
+  UpdateEmployeeInputSchema,
+  UpdateStaffPayrollSettingsSchema
+} from '../shared/staffPayroll'
 import { ReportDateRangeSchema } from '../shared/reports'
 import { exportFactoryStatementPdf, printFactoryStatement } from './services/factoryLedgerPdf'
 import {
@@ -271,6 +322,9 @@ import {
   SaveSalesDraftInputSchema
 } from '../shared/salesInvoices'
 import { closeDatabase, getDatabase, initDatabase } from './database/db'
+import { startMobileServer, stopMobileServer, isMobileServerRunning, lanAddresses } from './mobile/mobileServer'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import { findUserById } from './database/authRepository'
 import { verifyPassword } from './services/passwordHasher'
 import {
@@ -403,12 +457,15 @@ function createMainWindow(): void {
     mainWindow = null
   })
 
-  // Prevent unauthorized popup windows and external navigation
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      shell.openExternal(url)
+  // Prevent unauthorized popup windows and external navigation (offline-only desktop app)
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    const isAllowedLocal =
+      navUrl.startsWith('file://') || (devUrl ? navUrl.startsWith(devUrl) : false)
+    if (!isAllowedLocal) {
+      event.preventDefault()
     }
-    return { action: 'deny' }
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -452,6 +509,23 @@ function registerIpcHandlers(): void {
       nodeVersion: process.versions.node
     }
   })
+
+  // Mobile access (optional, off by default): phone on same WiFi / Tailscale.
+  const mobileSettingsPath = (): string => join(app.getPath('userData'), 'mobile-access.json')
+  const readMobileSetting = (): boolean => {
+    try { return existsSync(mobileSettingsPath()) && JSON.parse(readFileSync(mobileSettingsPath(), 'utf8')).enabled === true } catch { return false }
+  }
+  ipcMain.handle('mobile:status', () => ({ ok: true, data: { enabled: readMobileSetting(), running: isMobileServerRunning(), urls: lanAddresses(8787) } }))
+  ipcMain.handle('mobile:set-enabled', async (_event, enabled: unknown) => {
+    try {
+      const on = enabled === true
+      writeFileSync(mobileSettingsPath(), JSON.stringify({ enabled: on }))
+      if (on) await startMobileServer(() => getDatabase())
+      else await stopMobileServer()
+      return { ok: true, data: { enabled: on, running: isMobileServerRunning(), urls: lanAddresses(8787) } }
+    } catch (err) { return formatError(err) }
+  })
+  if (readMobileSetting()) { startMobileServer(() => getDatabase()).catch(() => undefined) }
 
   // Phase 09 — Authentication, Session, Users, Security & Audit IPC handlers
   ipcMain.handle('auth:bootstrap-status', () => {
@@ -653,7 +727,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:get-dashboard', () => {
     try {
       requireOwner('View Backup Dashboard')
-      return { ok: true, data: getBackupDashboard(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: getBackupDashboard(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
@@ -662,7 +736,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:list', () => {
     try {
       requireOwner('List Backups')
-      return { ok: true, data: listBackups(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: listBackups(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
@@ -721,7 +795,7 @@ function registerIpcHandlers(): void {
       const entry = await createBackupPackage({
         db: getDatabase(),
         dataDir: dataDirectory,
-        documentsDir: app.getPath('documents'),
+        documentsDir: isolationConfig.documentsBackupRoot,
         appVersion: app.getVersion(),
         trigger: 'manual',
         destinationDir: input.destinationDir,
@@ -757,7 +831,7 @@ function registerIpcHandlers(): void {
       if (typeof rawPath !== 'string' || !rawPath.trim()) {
         throw new Error('Backup file path is required.')
       }
-      return { ok: true, data: deleteBackupFile(dataDirectory, app.getPath('documents'), rawPath.trim()) }
+      return { ok: true, data: deleteBackupFile(dataDirectory, isolationConfig.documentsBackupRoot, rawPath.trim()) }
     } catch (err) {
       return formatError(err)
     }
@@ -766,7 +840,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:update-settings', (_event, rawInput: unknown) => {
     try {
       requireOwner('Update Backup Settings')
-      const cfg = saveBackupConfig(dataDirectory, app.getPath('documents'), rawInput ?? {})
+      const cfg = saveBackupConfig(dataDirectory, isolationConfig.documentsBackupRoot, rawInput ?? {})
       return { ok: true, data: cfg }
     } catch (err) {
       return formatError(err)
@@ -779,7 +853,7 @@ function registerIpcHandlers(): void {
       const parsed = rawOverride ? BackupConfigSchema.partial().parse(rawOverride) : undefined
       return {
         ok: true,
-        data: previewRetentionCleanup(dataDirectory, app.getPath('documents'), parsed)
+        data: previewRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot, parsed)
       }
     } catch (err) {
       return formatError(err)
@@ -789,7 +863,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:run-retention', () => {
     try {
       requireOwner('Run Backup Retention Cleanup')
-      return { ok: true, data: runRetentionCleanup(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: runRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
@@ -907,7 +981,9 @@ function registerIpcHandlers(): void {
       requirePermission('customer_ledger.view', 'Export Customer Statement PDF')
       const filter = CustomerLedgerFilterSchema.parse(rawFilter ?? {})
       const stmt = getCustomerStatement(getDatabase(), filter)
-      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportCustomerStatementPdf(mainWindow, stmt, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -1006,7 +1082,9 @@ function registerIpcHandlers(): void {
     try {
       requirePermission('sales.invoice.view', 'Export Sales Invoice PDF')
       const inv = getSalesInvoiceById(getDatabase(), Number(rawId))
-      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportSalesInvoicePdf(mainWindow, inv, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -1759,6 +1837,282 @@ function registerIpcHandlers(): void {
     }
   })
 
+  // Phase 30.1 — Print Setup & Printing Management
+  ipcMain.handle('print:get-settings', () => {
+    try {
+      requireAuthenticated('View Print Setup Settings')
+      return { ok: true, data: getPrintSettings(dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:save-settings', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Save Print Setup Settings')
+      return {
+        ok: true,
+        data: savePrintSettings(dataDirectory, getDatabase(), PrintSettingsInputSchema.parse(rawInput ?? {}))
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:reset-settings', () => {
+    try {
+      requireOwner('Reset Print Setup Settings')
+      return { ok: true, data: resetPrintSettings(dataDirectory, getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:list-printers', async () => {
+    try {
+      requireOwner('List Installed Printers')
+      return { ok: true, data: await listSystemPrinters(mainWindow) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:preview-html', (_event, rawOverride?: unknown) => {
+    try {
+      requireOwner('Preview Print Setup')
+      const base = getPrintSettings(dataDirectory)
+      const settings = rawOverride
+        ? { ...base, ...PrintSettingsInputSchema.parse(rawOverride) }
+        : base
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: buildSamplePreviewHtml(settings, logoUri) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:test-print', async (_event, rawSilent?: unknown) => {
+    try {
+      requireOwner('Print Test Page')
+      const settings = getPrintSettings(dataDirectory)
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      const html = buildSamplePreviewHtml(settings, logoUri)
+      const result = await printHtmlDocument(html, settings, { silent: Boolean(rawSilent) })
+      return { ok: result.printed, data: result, error: result.error }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:document-pdf', async (_event, rawDoc: unknown) => {
+    try {
+      requireAuthenticated('Export Document PDF')
+      const doc = GenericPrintDocumentSchema.parse(rawDoc ?? {})
+      const settings = getPrintSettings(dataDirectory)
+      return { ok: true, data: await exportGenericDocumentPdf(mainWindow, doc, settings, dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('print:document-print', async (_event, rawDoc: unknown, rawSilent?: unknown) => {
+    try {
+      requireAuthenticated('Print Document')
+      const doc = GenericPrintDocumentSchema.parse(rawDoc ?? {})
+      const settings = getPrintSettings(dataDirectory)
+      const logoUri = settings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      const html = buildErpDocumentHtml(doc, settings, logoUri)
+      const result = await printHtmlDocument(html, settings, { silent: Boolean(rawSilent) })
+      return { ok: result.printed, data: result, error: result.error }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
+  // Phase 29.1 — Staff & Payroll (STRICTLY Owner-only, non-delegable)
+  ipcMain.handle('staff:settings-get', () => {
+    try {
+      requireOwner('View Staff & Payroll Settings')
+      return { ok: true, data: getStaffPayrollSettings(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:settings-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Staff & Payroll Settings')
+      return { ok: true, data: updateStaffPayrollSettings(getDatabase(), UpdateStaffPayrollSettingsSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:policy-get', () => {
+    try {
+      requireOwner('View Payroll Policy')
+      return { ok: true, data: getPayrollPolicy(dataDirectory) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:policy-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Payroll Policy')
+      return { ok: true, data: savePayrollPolicy(dataDirectory, getDatabase(), PayrollPolicySchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employees-list', () => {
+    try {
+      requireOwner('List Employees')
+      return { ok: true, data: listEmployees(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-create', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Create Employee')
+      return { ok: true, data: createEmployee(getDatabase(), CreateEmployeeInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Update Employee')
+      return { ok: true, data: updateEmployee(getDatabase(), UpdateEmployeeInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:employee-status', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Change Employee Status')
+      return { ok: true, data: setEmployeeStatus(getDatabase(), SetEmployeeStatusInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:salary-change', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Change Employee Salary')
+      return { ok: true, data: changeEmployeeSalary(getDatabase(), ChangeEmployeeSalaryInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:salary-history', (_event, rawEmpId: unknown) => {
+    try {
+      requireOwner('View Employee Salary History')
+      return { ok: true, data: listEmployeeSalaryHistory(getDatabase(), Number(rawEmpId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:record', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Record Employee Attendance')
+      return { ok: true, data: recordAttendance(getDatabase(), RecordAttendanceInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:update', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Correct Employee Attendance')
+      return { ok: true, data: updateAttendance(getDatabase(), UpdateAttendanceInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:list-by-date', (_event, rawDate: unknown) => {
+    try {
+      requireOwner('View Employee Attendance')
+      return { ok: true, data: listAttendanceByDate(getDatabase(), String(rawDate ?? '')) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('attendance:monthly-summary', (_event, rawYear: unknown, rawMonth: unknown) => {
+    try {
+      requireOwner('View Monthly Attendance Summary')
+      return { ok: true, data: getMonthlyAttendanceSummary(getDatabase(), Number(rawYear), Number(rawMonth)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:runs-list', () => {
+    try {
+      requireOwner('List Payroll Runs')
+      return { ok: true, data: listPayrollRuns(getDatabase()) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:draft-generate', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Generate Payroll Draft')
+      const policy = getPayrollPolicy(dataDirectory)
+      return {
+        ok: true,
+        data: generatePayrollDraft(getDatabase(), GeneratePayrollDraftInputSchema.parse(rawInput ?? {}), policy)
+      }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:draft-adjust-line', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Adjust Payroll Draft Line')
+      return { ok: true, data: adjustPayrollDraftLine(getDatabase(), AdjustPayrollDraftLineInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:approve', (_event, rawRunId: unknown) => {
+    try {
+      requireOwner('Approve Payroll Run')
+      return { ok: true, data: approvePayrollRun(getDatabase(), Number(rawRunId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('payroll:reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Payroll Run')
+      return { ok: true, data: reversePayrollRun(getDatabase(), ReversePayrollRunInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payment-record', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Record Employee Payment')
+      return { ok: true, data: recordEmployeePayment(getDatabase(), RecordEmployeePaymentInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payment-reverse', (_event, rawInput: unknown) => {
+    try {
+      requireOwner('Reverse Employee Payment')
+      return { ok: true, data: reverseEmployeePayment(getDatabase(), ReverseEmployeePaymentInputSchema.parse(rawInput ?? {})) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:payments-list', (_event, rawEmpId?: unknown) => {
+    try {
+      requireOwner('List Employee Payments')
+      const empId = rawEmpId === undefined || rawEmpId === null ? undefined : Number(rawEmpId)
+      return { ok: true, data: listEmployeePayments(getDatabase(), empId) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+  ipcMain.handle('staff:statement', (_event, rawEmpId: unknown) => {
+    try {
+      requireOwner('View Employee Statement')
+      return { ok: true, data: getEmployeeStatement(getDatabase(), Number(rawEmpId)) }
+    } catch (err) {
+      return formatError(err)
+    }
+  })
+
   // Phase 04 — Products & Design Catalog IPC handlers (strictly validated)
   ipcMain.handle('catalog:stats', () => {
     try {
@@ -2378,7 +2732,9 @@ function registerIpcHandlers(): void {
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
       )
-      return { ok: true, data: await exportFactoryStatementPdf(mainWindow, statement) }
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      return { ok: true, data: await exportFactoryStatementPdf(mainWindow, statement, printSettings, logoUri) }
     } catch (err) {
       return formatError(err)
     }
@@ -2391,12 +2747,35 @@ function registerIpcHandlers(): void {
         getDatabase(),
         (rawFilter ?? {}) as Record<string, unknown>
       )
-      await printFactoryStatement(statement)
+      const printSettings = getPrintSettings(dataDirectory)
+      const logoUri = printSettings.showLogo ? loadBrandLogoDataUri(dataDirectory) : null
+      await printFactoryStatement(statement, printSettings, logoUri)
       return { ok: true, data: true }
     } catch (err) {
       return formatError(err)
     }
   })
+}
+
+const productionUserDataDir = app.getPath('userData')
+const productionDocumentsDir = app.getPath('documents')
+const isolationConfig = resolveIsolationConfig({
+  productionUserDataDir,
+  productionDocumentsDir,
+  argv: process.argv,
+  env: process.env
+})
+
+// Redirect Electron userData BEFORE single-instance lock, DB init, or migrations
+if (isolationConfig.isTestMode) {
+  app.setPath('userData', isolationConfig.userDataDir)
+  console.info(
+    `[AF Shoes ERP] ISOLATED TEST MODE (${isolationConfig.source}) | userData=${isolationConfig.userDataDir} | db=${isolationConfig.databasePath} | backupsRoot=${isolationConfig.documentsBackupRoot}`
+  )
+} else {
+  console.info(
+    `[AF Shoes ERP] PRODUCTION MODE | userData=${isolationConfig.userDataDir} | db=${isolationConfig.databasePath}`
+  )
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -2413,7 +2792,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.afshoes.erp')
-    dataDirectory = process.env['AF_ERP_DATA_DIR']?.trim() || app.getPath('userData')
+    dataDirectory = isolationConfig.dataDir
     // Phase 09.5: Check & recover any interrupted restore journal BEFORE opening normal DB/UI
     const startupRecovery = detectAndRecoverInterruptedRestore(dataDirectory)
     if (startupRecovery.status !== 'clean' && startupRecovery.message) {
@@ -2430,14 +2809,15 @@ if (!gotSingleInstanceLock) {
     createMainWindow()
 
     // Non-blocking unencrypted daily startup backup (approved OQ-02)
+    // In isolated test mode, writes strictly inside isolated documentsBackupRoot.
     if (startupRecovery.status !== 'recovery_required') {
       void runDailyStartupBackupIfNeeded(
         getDatabase(),
         dataDirectory,
-        app.getPath('documents'),
+        isolationConfig.documentsBackupRoot,
         app.getVersion()
       )
-        .then(() => runRetentionCleanup(dataDirectory, app.getPath('documents')))
+        .then(() => runRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot))
         .catch(() => {
           // Non-fatal on startup; Owner can inspect in System Settings -> Backup & Restore
         })

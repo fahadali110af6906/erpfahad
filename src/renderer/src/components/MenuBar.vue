@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { TOP_MENU_GROUPS, type MenuItemDef } from '../data/demoData'
+import { TOP_MENU_GROUPS, type MenuItemDef } from '../config/appConfig'
 import { useAppStore } from '../stores/appStore'
+import { t } from '../i18n/translations'
 import { useAuthStore } from '../stores/authStore'
 
 const store = useAppStore()
@@ -24,6 +25,10 @@ async function triggerItem(item: MenuItemDef): Promise<void> {
   if (item.action === 'navigate' && item.targetModule) {
     if (item.targetModule === 'system-settings' && item.targetSubTab === 'backup' && !authStore.isOwner) {
       store.showNotice('Access Restricted: Backup & Restore requires Owner permission.')
+      return
+    }
+    if (item.targetModule === 'system-settings' && item.targetSubTab === 'print' && !authStore.isOwner) {
+      store.showNotice('Access Restricted: Print Setup requires Owner permission.')
       return
     }
     store.navigateTo(item.targetModule, item.targetSubTab)
@@ -64,7 +69,7 @@ onBeforeUnmount(() => {
         @click="toggleMenu(group.id)"
         @mouseenter="handleHover(group.id)"
       >
-        {{ group.label }}
+        {{ t(group.label, store.direction) }}
       </button>
 
       <div v-if="openMenuId === group.id" class="menu-dropdown" role="menu">
@@ -78,7 +83,7 @@ onBeforeUnmount(() => {
           :title="item.disabledReason"
           @click="triggerItem(item)"
         >
-          <span>{{ item.label }}</span>
+          <span>{{ t(item.label, store.direction) }}</span>
         </button>
       </div>
     </div>

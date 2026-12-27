@@ -6,6 +6,8 @@ import type {
   DeliveryPersonRecord,
   DeliveryPersonReportRow
 } from '../../../../shared/delivery'
+import type { GenericPrintDocumentInput } from '../../../../shared/print'
+import { exportErpDocumentPdf, printErpDocument } from '../../utils/documentPrint'
 
 const authStore = useAuthStore()
 const isOwner = computed(() => authStore.isOwner)
@@ -240,6 +242,62 @@ async function submitFailedDelivery(): Promise<void> {
 onMounted(() => {
   void loadAll()
 })
+
+function buildChallanDoc(j: DeliveryJobRecord): GenericPrintDocumentInput {
+  return {
+    title: 'Delivery Challan / Dispatch Note',
+    docRef: j.jobNo,
+    docDate: j.promisedDate,
+    statusLabel: j.status.toUpperCase(),
+    subtitle: `Invoice: ${j.invoiceNo} — ${j.customerName}`,
+    metaLines: [
+      `Delivery Person: ${j.deliveryPersonName || 'Unassigned'}`,
+      `Address: ${j.address}`,
+      `Contact Phone: ${j.contactPhone}`,
+      j.instructions ? `Instructions: ${j.instructions}` : '',
+      j.failureReason ? `Failure Reason: ${j.failureReason}` : ''
+    ].filter(Boolean),
+    headers: ['Job #', 'Invoice #', 'Customer', 'Promised Date', 'Status', 'Charges'],
+    numericCols: [5],
+    rows: [[j.jobNo, j.invoiceNo, j.customerName, j.promisedDate, j.status.toUpperCase(), fmtPkr(j.deliveryChargePaisa)]],
+    totals: [{ label: 'Delivery Charges', value: fmtPkr(j.deliveryChargePaisa), emphasize: true }],
+    footerNote: 'Receiver Name / Signature: ___________________   Rider Signature: ___________________',
+    filename: `Challan-${j.jobNo}`
+  }
+}
+
+function buildDeliveryReportDoc(): GenericPrintDocumentInput {
+  return {
+    title: 'Delivery Performance Report',
+    docRef: `DLV-RPT-${today()}`,
+    docDate: today(),
+    headers: ['Code', 'Name', 'Total Jobs', 'Active', 'Delivered', 'Failed', 'Total Charges'],
+    numericCols: [2, 3, 4, 5, 6],
+    rows: report.value.map((r) => [r.code, r.name, r.totalJobs, r.activeJobs, r.deliveredJobs, r.failedJobs, fmtPkr(r.totalChargesPaisa)]),
+    orientation: 'landscape',
+    filename: `Delivery-Report-${today()}`
+  }
+}
+
+async function handleExportChallan(j: DeliveryJobRecord): Promise<void> {
+  const out = await exportErpDocumentPdf(buildChallanDoc(j))
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+
+async function handlePrintChallan(j: DeliveryJobRecord): Promise<void> {
+  const out = await printErpDocument(buildChallanDoc(j))
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
+
+async function handleExportReportPdf(): Promise<void> {
+  const out = await exportErpDocumentPdf(buildDeliveryReportDoc())
+  notice.value = { type: out.ok ? 'success' : 'error', text: out.message }
+}
+
+async function handlePrintReport(): Promise<void> {
+  const out = await printErpDocument(buildDeliveryReportDoc())
+  if (!out.ok) notice.value = { type: 'error', text: out.message }
+}
 </script>
 
 <template>
@@ -331,6 +389,8 @@ onMounted(() => {
               <div v-if="j.failureReason" class="fail-note">{{ j.failureReason }}</div>
             </td>
             <td class="actions-cell">
+              <button type="button" @click="handleExportChallan(j)">PDF</button>
+              <button type="button" @click="handlePrintChallan(j)">Print</button>
               <template v-if="isOwner && (j.status === 'pending' || j.status === 'failed')">
                 <select v-model.number="assignSelection[j.id]" aria-label="Select rider">
                   <option v-for="p in activePersons" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -382,20 +442,26 @@ onMounted(() => {
       </table>
     </div>
 
-    <table v-else class="dlv-table">
-      <thead><tr><th>Code</th><th>Name</th><th>Total Jobs</th><th>Active</th><th>Delivered</th><th>Failed</th><th>Total Charges</th></tr></thead>
-      <tbody>
-        <tr v-if="!loading && report.length === 0">
-          <td colspan="7" class="empty-row">No delivery performance data yet.</td>
-        </tr>
-        <tr v-for="r in report" :key="r.deliveryPersonId">
-          <td><code>{{ r.code }}</code></td><td>{{ r.name }}</td>
-          <td class="num">{{ r.totalJobs }}</td><td class="num">{{ r.activeJobs }}</td>
-          <td class="num">{{ r.deliveredJobs }}</td><td class="num">{{ r.failedJobs }}</td>
-          <td class="num">{{ fmtPkr(r.totalChargesPaisa) }}</td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else class="dlv-panel">
+      <div class="dlv-inline" style="justify-content: flex-end">
+        <button type="button" @click="handleExportReportPdf">Export PDF</button>
+        <button type="button" @click="handlePrintReport">Print</button>
+      </div>
+      <table class="dlv-table">
+        <thead><tr><th>Code</th><th>Name</th><th>Total Jobs</th><th>Active</th><th>Delivered</th><th>Failed</th><th>Total Charges</th></tr></thead>
+        <tbody>
+          <tr v-if="!loading && report.length === 0">
+            <td colspan="7" class="empty-row">No delivery performance data yet.</td>
+          </tr>
+          <tr v-for="r in report" :key="r.deliveryPersonId">
+            <td><code>{{ r.code }}</code></td><td>{{ r.name }}</td>
+            <td class="num">{{ r.totalJobs }}</td><td class="num">{{ r.activeJobs }}</td>
+            <td class="num">{{ r.deliveredJobs }}</td><td class="num">{{ r.failedJobs }}</td>
+            <td class="num">{{ fmtPkr(r.totalChargesPaisa) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 </template>
 

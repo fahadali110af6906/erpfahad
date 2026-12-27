@@ -216,8 +216,8 @@ export const RIBBON_TILES: RibbonTileDef[] = [
     iconName: 'Users',
     gradientStart: '#4798D7',
     gradientEnd: '#4187CF',
-    mappedScreen: 'Staff & Payroll (Planned)',
-    phaseNote: 'Planned for a future phase — staff management and payroll.'
+    mappedScreen: 'Staff & Payroll Management',
+    phaseNote: 'Active — Employees, salary history, attendance, payroll runs, advances, salary payments & statements (Owner-only).'
   },
   {
     id: 'system-settings',
@@ -239,7 +239,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     items: [
       { label: 'Dashboard Home', action: 'navigate', targetModule: 'dashboard' },
       { label: 'Backup & Restore', action: 'navigate', targetModule: 'system-settings', targetSubTab: 'backup' },
-      { label: 'Print Setup (Planned)', action: 'disabled', disabledReason: 'Dedicated print setup planned later' }
+      { label: 'Print Setup', action: 'navigate', targetModule: 'system-settings', targetSubTab: 'print' }
     ]
   },
   {
@@ -312,7 +312,7 @@ export const TOP_MENU_GROUPS: MenuGroupDef[] = [
     label: 'Tools',
     items: [
       { label: 'Switch LTR / Urdu RTL Layout', action: 'toggle-rtl' },
-      { label: 'Staff & Payroll (Planned)', action: 'navigate', targetModule: 'staff-payroll' },
+      { label: 'Staff & Payroll', action: 'navigate', targetModule: 'staff-payroll' },
       { label: 'System Settings', action: 'navigate', targetModule: 'system-settings' }
     ]
   },

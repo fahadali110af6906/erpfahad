@@ -5,7 +5,7 @@ import {
   RIBBON_TILES,
   type BookingFilterId,
   type RibbonModuleId
-} from '../data/demoData'
+} from '../config/appConfig'
 
 export const useAppStore = defineStore('app', () => {
   const activeModuleId = ref<RibbonModuleId>('dashboard')
@@ -47,8 +47,8 @@ export const useAppStore = defineStore('app', () => {
     document.documentElement.setAttribute('lang', direction.value === 'rtl' ? 'ur' : 'en')
     showNotice(
       direction.value === 'rtl'
-        ? 'Urdu RTL layout direction preview enabled (full Urdu translations planned for a future phase).'
-        : 'English LTR layout direction restored.'
+        ? 'اردو زبان آن ہو گئی ہے۔'
+        : 'English language restored.'
     )
   }
 
