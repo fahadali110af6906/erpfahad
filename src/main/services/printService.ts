@@ -249,7 +249,7 @@ export async function printHtmlDocument(
 ): Promise<{ printed: boolean; cancelled: boolean; error?: string }> {
   const hidden = new BrowserWindow({
     show: false,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false }
   })
   try {
     await hidden.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)

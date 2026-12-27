@@ -134,9 +134,10 @@ onBeforeUnmount(() => {
           Node: {{ appInfo.nodeVersion }}
         </p>
         <p style="font-size: 11px; color: #64748b">
-          Offline-first SQLite desktop ERP (Schema v15) with Role-Based Access Control, Unified
-          Factory &amp; Customer Ledgers, Stock, Sales, Payments, Claims, Repairs, Clearance,
-          Delivery, Reports, and Backup &amp; Restore.
+          Offline-first SQLite desktop ERP (Schema v16) with Role-Based Access Control, Unified
+          Factory &amp; Customer Ledgers, Stock, Sales, Wholesale Bookings, Payments, Claims,
+          Repairs, Clearance, Delivery, Staff &amp; Payroll, Print Setup, Reports, and Backup &amp;
+          Restore.
         </p>
         <div style="text-align: end; margin-top: 12px">
           <button

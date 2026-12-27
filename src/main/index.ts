@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { ZodError } from 'zod'
 import { resolveIsolationConfig } from './services/isolationConfig'
@@ -455,12 +455,15 @@ function createMainWindow(): void {
     mainWindow = null
   })
 
-  // Prevent unauthorized popup windows and external navigation
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) {
-      shell.openExternal(url)
+  // Prevent unauthorized popup windows and external navigation (offline-only desktop app)
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    const devUrl = process.env['ELECTRON_RENDERER_URL']
+    const isAllowedLocal =
+      navUrl.startsWith('file://') || (devUrl ? navUrl.startsWith(devUrl) : false)
+    if (!isAllowedLocal) {
+      event.preventDefault()
     }
-    return { action: 'deny' }
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -705,7 +708,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:get-dashboard', () => {
     try {
       requireOwner('View Backup Dashboard')
-      return { ok: true, data: getBackupDashboard(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: getBackupDashboard(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
@@ -714,7 +717,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:list', () => {
     try {
       requireOwner('List Backups')
-      return { ok: true, data: listBackups(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: listBackups(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
@@ -773,7 +776,7 @@ function registerIpcHandlers(): void {
       const entry = await createBackupPackage({
         db: getDatabase(),
         dataDir: dataDirectory,
-        documentsDir: app.getPath('documents'),
+        documentsDir: isolationConfig.documentsBackupRoot,
         appVersion: app.getVersion(),
         trigger: 'manual',
         destinationDir: input.destinationDir,
@@ -809,7 +812,7 @@ function registerIpcHandlers(): void {
       if (typeof rawPath !== 'string' || !rawPath.trim()) {
         throw new Error('Backup file path is required.')
       }
-      return { ok: true, data: deleteBackupFile(dataDirectory, app.getPath('documents'), rawPath.trim()) }
+      return { ok: true, data: deleteBackupFile(dataDirectory, isolationConfig.documentsBackupRoot, rawPath.trim()) }
     } catch (err) {
       return formatError(err)
     }
@@ -818,7 +821,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:update-settings', (_event, rawInput: unknown) => {
     try {
       requireOwner('Update Backup Settings')
-      const cfg = saveBackupConfig(dataDirectory, app.getPath('documents'), rawInput ?? {})
+      const cfg = saveBackupConfig(dataDirectory, isolationConfig.documentsBackupRoot, rawInput ?? {})
       return { ok: true, data: cfg }
     } catch (err) {
       return formatError(err)
@@ -831,7 +834,7 @@ function registerIpcHandlers(): void {
       const parsed = rawOverride ? BackupConfigSchema.partial().parse(rawOverride) : undefined
       return {
         ok: true,
-        data: previewRetentionCleanup(dataDirectory, app.getPath('documents'), parsed)
+        data: previewRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot, parsed)
       }
     } catch (err) {
       return formatError(err)
@@ -841,7 +844,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('backup:run-retention', () => {
     try {
       requireOwner('Run Backup Retention Cleanup')
-      return { ok: true, data: runRetentionCleanup(dataDirectory, app.getPath('documents')) }
+      return { ok: true, data: runRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot) }
     } catch (err) {
       return formatError(err)
     }
