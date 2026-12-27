@@ -352,16 +352,18 @@ onMounted(() => {
     </div>
 
     <nav class="cb-tabs">
-      <button v-for="t in ([
-        ['accounts', 'Accounts & Opening'],
-        ['vouchers', 'Vouchers & Expenses'],
-        ['transfers', 'Transfers'],
-        ['cheques', 'Cheques'],
-        ['links', 'Link Receipts / Factory'],
-        ['statement', 'Account Statement'],
-        ['closing', 'Daily Cash Closing'],
-        ['reconcile', 'Bank Reconciliation']
-      ] as Array<[TabId, string]>)" :key="t[0]" type="button" :class="{ active: activeTab === t[0] }" @click="activeTab = t[0]">
+      <button
+        v-for="t in ([
+          ['accounts', 'Accounts & Opening'],
+          ['vouchers', 'Vouchers & Expenses'],
+          ['transfers', 'Transfers'],
+          ['cheques', 'Cheques'],
+          ['links', 'Link Receipts / Factory'],
+          ['statement', 'Account Statement'],
+          ['closing', 'Daily Cash Closing'],
+          ['reconcile', 'Bank Reconciliation']
+        ] as Array<[TabId, string]>)" :key="t[0]" type="button" :class="{ active: activeTab === t[0] }" @click="activeTab = t[0]"
+      >
         {{ t[1] }}
       </button>
     </nav>
