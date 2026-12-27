@@ -200,13 +200,15 @@ onMounted(() => {
 
     <template v-if="data">
       <nav class="rp-tabs">
-        <button v-for="t in ([
-          ['overview', 'Executive KPIs'],
-          ['sales', 'Sales Breakdown'],
-          ['aging', 'Customer Aging (DR/CR)'],
-          ['factories', 'Factories & Recovery'],
-          ['margin', 'Documented Margin']
-        ] as const)" :key="t[0]" type="button" :class="{ active: section === t[0] }" @click="section = t[0]">
+        <button
+          v-for="t in ([
+            ['overview', 'Executive KPIs'],
+            ['sales', 'Sales Breakdown'],
+            ['aging', 'Customer Aging (DR/CR)'],
+            ['factories', 'Factories & Recovery'],
+            ['margin', 'Documented Margin']
+          ] as const)" :key="t[0]" type="button" :class="{ active: section === t[0] }" @click="section = t[0]"
+        >
           {{ t[1] }}
         </button>
       </nav>
