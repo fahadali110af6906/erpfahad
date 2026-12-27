@@ -8,7 +8,7 @@ import type {
   PublicSessionDto,
   RecoverOwnerInput
 } from '../../../shared/auth'
-import type { RibbonModuleId } from '../data/demoData'
+import type { RibbonModuleId } from '../config/appConfig'
 
 export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
