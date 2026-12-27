@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { TOP_MENU_GROUPS, type MenuItemDef } from '../data/demoData'
+import { TOP_MENU_GROUPS, type MenuItemDef } from '../config/appConfig'
 import { useAppStore } from '../stores/appStore'
+import { t } from '../i18n/translations'
 import { useAuthStore } from '../stores/authStore'
 
 const store = useAppStore()
@@ -68,7 +69,7 @@ onBeforeUnmount(() => {
         @click="toggleMenu(group.id)"
         @mouseenter="handleHover(group.id)"
       >
-        {{ group.label }}
+        {{ t(group.label, store.direction) }}
       </button>
 
       <div v-if="openMenuId === group.id" class="menu-dropdown" role="menu">
@@ -82,7 +83,7 @@ onBeforeUnmount(() => {
           :title="item.disabledReason"
           @click="triggerItem(item)"
         >
-          <span>{{ item.label }}</span>
+          <span>{{ t(item.label, store.direction) }}</span>
         </button>
       </div>
     </div>
