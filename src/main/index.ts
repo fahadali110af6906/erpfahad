@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'path'
 import { ZodError } from 'zod'
+import { resolveIsolationConfig } from './services/isolationConfig'
 import {
   ALLOWED_IMAGE_EXTENSIONS,
   CatalogFilterSchema,
@@ -2734,6 +2735,27 @@ function registerIpcHandlers(): void {
   })
 }
 
+const productionUserDataDir = app.getPath('userData')
+const productionDocumentsDir = app.getPath('documents')
+let isolationConfig = resolveIsolationConfig({
+  productionUserDataDir,
+  productionDocumentsDir,
+  argv: process.argv,
+  env: process.env
+})
+
+// Redirect Electron userData BEFORE single-instance lock, DB init, or migrations
+if (isolationConfig.isTestMode) {
+  app.setPath('userData', isolationConfig.userDataDir)
+  console.info(
+    `[AF Shoes ERP] ISOLATED TEST MODE (${isolationConfig.source}) | userData=${isolationConfig.userDataDir} | db=${isolationConfig.databasePath} | backupsRoot=${isolationConfig.documentsBackupRoot}`
+  )
+} else {
+  console.info(
+    `[AF Shoes ERP] PRODUCTION MODE | userData=${isolationConfig.userDataDir} | db=${isolationConfig.databasePath}`
+  )
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
 if (!gotSingleInstanceLock) {
@@ -2748,7 +2770,7 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     app.setAppUserModelId('com.afshoes.erp')
-    dataDirectory = process.env['AF_ERP_DATA_DIR']?.trim() || app.getPath('userData')
+    dataDirectory = isolationConfig.dataDir
     // Phase 09.5: Check & recover any interrupted restore journal BEFORE opening normal DB/UI
     const startupRecovery = detectAndRecoverInterruptedRestore(dataDirectory)
     if (startupRecovery.status !== 'clean' && startupRecovery.message) {
@@ -2765,14 +2787,15 @@ if (!gotSingleInstanceLock) {
     createMainWindow()
 
     // Non-blocking unencrypted daily startup backup (approved OQ-02)
+    // In isolated test mode, writes strictly inside isolated documentsBackupRoot.
     if (startupRecovery.status !== 'recovery_required') {
       void runDailyStartupBackupIfNeeded(
         getDatabase(),
         dataDirectory,
-        app.getPath('documents'),
+        isolationConfig.documentsBackupRoot,
         app.getVersion()
       )
-        .then(() => runRetentionCleanup(dataDirectory, app.getPath('documents')))
+        .then(() => runRetentionCleanup(dataDirectory, isolationConfig.documentsBackupRoot))
         .catch(() => {
           // Non-fatal on startup; Owner can inspect in System Settings -> Backup & Restore
         })
