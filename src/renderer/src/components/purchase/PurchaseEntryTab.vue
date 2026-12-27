@@ -141,7 +141,7 @@ async function saveDraft(): Promise<void> {
           Draft purchases never affect stock. Confirm and receive goods via <strong>Goods Inward</strong> to update inventory.
         </div>
       </div>
-      <button type="button" class="btn-secondary" @click="addLine" :disabled="catalogStore.designs.length === 0">
+      <button type="button" class="btn-secondary" :disabled="catalogStore.designs.length === 0" @click="addLine">
         <Plus :size="13" /> Add Line
       </button>
     </div>
